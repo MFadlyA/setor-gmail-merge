@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { createClient } from "@supabase/supabase-js";
 import { getSupabaseAdminConfig, supabaseAdmin } from "@/lib/supabase/admin";
 import { sanitizeInputText } from "@/lib/security";
 
@@ -192,6 +193,7 @@ export async function findOrCreateTelegramSupabaseUser(
   email?: string;
   name?: string;
   bannedUntil?: string | null;
+  wasNewlyLinked?: boolean;
   error?: string;
   status?: number;
 }> {
@@ -229,6 +231,7 @@ export async function findOrCreateTelegramSupabaseUser(
         email: authUser.email || String(byChatProfile.email || internalEmail),
         name: String(byChatProfile.name || fullName),
         bannedUntil: authUser.banned_until,
+        wasNewlyLinked: false,
       };
     }
   }
@@ -302,33 +305,56 @@ export async function findOrCreateTelegramSupabaseUser(
   }
 
   // 4. Ensure `profiles` & `wallets` rows exist and bind `telegram_chat_id`
-  const profileUpsertPayload: Record<string, unknown> = {
-    id: resolvedUserId,
-    name: byEmailProfile?.name || fullName,
-    email: resolvedEmail,
-    ...(identity.photoUrl ? { avatar_url: identity.photoUrl } : {}),
-    telegram_chat_id: tgChatId,
-    telegram_linked_at: nowIso,
-    notify_telegram: true,
-    updated_at: nowIso,
-  };
-
-  const { error: profErr } = await supabaseAdmin
+  const { data: existingProfRow } = await supabaseAdmin
     .from("profiles")
-    .upsert(profileUpsertPayload, { onConflict: "id" });
+    .select("id")
+    .eq("id", resolvedUserId)
+    .maybeSingle();
 
-  if (profErr && /telegram_/i.test(profErr.message || "")) {
-    // Fallback when migration 20261128_telegram_linking.sql has not been executed yet
-    await supabaseAdmin.from("profiles").upsert(
-      {
-        id: resolvedUserId,
+  if (existingProfRow?.id) {
+    const { error: updErr } = await supabaseAdmin
+      .from("profiles")
+      .update({
         name: byEmailProfile?.name || fullName,
+        ...(identity.photoUrl ? { avatar_url: identity.photoUrl } : {}),
+        telegram_chat_id: tgChatId,
+        telegram_linked_at: nowIso,
+        notify_telegram: true,
+        updated_at: nowIso,
+      })
+      .eq("id", resolvedUserId);
+
+    if (updErr && /telegram_/i.test(updErr.message || "")) {
+      await supabaseAdmin
+        .from("profiles")
+        .update({
+          name: byEmailProfile?.name || fullName,
+          ...(identity.photoUrl ? { avatar_url: identity.photoUrl } : {}),
+          updated_at: nowIso,
+        })
+        .eq("id", resolvedUserId);
+    }
+  } else {
+    const { error: insErr } = await supabaseAdmin.from("profiles").insert({
+      id: resolvedUserId,
+      name: fullName,
+      email: resolvedEmail,
+      ...(identity.photoUrl ? { avatar_url: identity.photoUrl } : {}),
+      telegram_chat_id: tgChatId,
+      telegram_linked_at: nowIso,
+      notify_telegram: true,
+      updated_at: nowIso,
+    });
+
+    if (insErr && /telegram_/i.test(insErr.message || "")) {
+      await supabaseAdmin.from("profiles").insert({
+        id: resolvedUserId,
+        name: fullName,
         email: resolvedEmail,
         ...(identity.photoUrl ? { avatar_url: identity.photoUrl } : {}),
         updated_at: nowIso,
-      },
-      { onConflict: "id" }
-    );
+      });
+    }
   }
 
   await supabaseAdmin.from("wallets").upsert(
@@ -346,12 +372,14 @@ export async function findOrCreateTelegramSupabaseUser(
     email: resolvedEmail,
     name: String(byEmailProfile?.name || fullName),
     bannedUntil: null,
+    wasNewlyLinked: true,
   };
 }
 
 /**
  * Issues a real Supabase `{ access_token, refresh_token }` pair for a verified email
- * via Admin `generateLink` + stateless `/auth/v1/verify` call (never mutates singleton `supabaseAdmin`).
+ * via Admin `generateLink` + ephemeral stateless `SupabaseClient.auth.verifyOtp`
+ * (never mutates singleton `supabaseAdmin`).
  */
 export async function issueSupabaseSessionForEmail(email: string): Promise<{
   ok: boolean;
@@ -373,37 +401,38 @@ export async function issueSupabaseSessionForEmail(email: string): Promise<{
   }
 
   const { supabaseUrl, anonKey, apiKey } = getSupabaseAdminConfig();
-  const verifyKey = anonKey || apiKey;
+  const clientKey = anonKey || apiKey;
 
-  const verifyRes = await fetch(`${supabaseUrl}/auth/v1/verify`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      apikey: verifyKey,
+  const ephemeralClient = createClient(supabaseUrl, clientKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
     },
-    body: JSON.stringify({
-      token_hash: hashedToken,
-      type: "magiclink",
-    }),
   });
 
-  const verifyJson = (await verifyRes.json().catch(() => null)) as {
-    access_token?: string;
-    refresh_token?: string;
-    error_description?: string;
-    msg?: string;
-  } | null;
+  let verifyRes = await ephemeralClient.auth.verifyOtp({
+    token_hash: hashedToken,
+    type: "magiclink",
+  });
 
-  if (!verifyRes.ok || !verifyJson?.access_token || !verifyJson?.refresh_token) {
+  if (verifyRes.error || !verifyRes.data?.session) {
+    verifyRes = await ephemeralClient.auth.verifyOtp({
+      token_hash: hashedToken,
+      type: "email",
+    });
+  }
+
+  const session = verifyRes.data?.session;
+  if (verifyRes.error || !session?.access_token || !session?.refresh_token) {
     return {
       ok: false,
-      error: verifyJson?.error_description || verifyJson?.msg || "Gagal memverifikasi sesi masuk.",
+      error: verifyRes.error?.message || "Gagal memverifikasi sesi masuk.",
     };
   }
 
   return {
     ok: true,
-    accessToken: verifyJson.access_token,
-    refreshToken: verifyJson.refresh_token,
+    accessToken: session.access_token,
+    refreshToken: session.refresh_token,
   };
 }

@@ -8,6 +8,8 @@ import {
   issueSupabaseSessionForEmail,
   verifyTelegramLoginWidget,
 } from "@/lib/telegram-bot/auth";
+import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml } from "@/lib/telegram-bot/format";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +81,19 @@ async function processTelegramAuth(
       telegramId: verified.identity.id,
     },
   });
+
+  if (provisioned.wasNewlyLinked) {
+    const safeName = escapeHtml(provisioned.name || verified.identity.firstName);
+    const tgChatId = verified.identity.id;
+    runInBackground(() =>
+      sendBotMessage(
+        tgChatId,
+        `✅ <b>Akun berhasil terhubung otomatis!</b>\n` +
+          `Halo <b>${safeName}</b>, akun website &amp; bot Telegram kamu sekarang sudah aktif.\n` +
+          `Ketik /setor, /wd, atau /status kapan saja di bot ini.`
+      )
+    );
+  }
 
   const hashParams = new URLSearchParams({
     access_token: session.accessToken,

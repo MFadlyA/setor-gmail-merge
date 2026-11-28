@@ -173,12 +173,29 @@ function looksLikePastedPasswordOrSecret(rawText: string, inSetorEmailMode: bool
   return false;
 }
 
+function oneTapWebLoginMarkup(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: "🚀 Masuk Otomatis ke Website (1 Klik)",
+          login_url: {
+            url: `${SITE_BASE_URL}/api/auth/telegram`,
+            request_write_access: true,
+          },
+        },
+      ],
+    ],
+  };
+}
+
 async function promptUnlinkedAccount(chatId: string): Promise<void> {
-  await sendBotMessage(
+  await sendBotMessageWithMarkup(
     chatId,
-    `🔒 Akun kamu belum terhubung.\n` +
-      `• Masuk cepat dengan Telegram di ${SITE_BASE_URL}/login, atau\n` +
-      `• Ketik /start untuk kode hubungkan akun yang sudah ada di ${SITE_BASE_URL}/profil.`
+    `🔒 <b>Akun kamu belum terhubung.</b>\n` +
+      `• Tekan tombol <b>Masuk Otomatis ke Website</b> di bawah untuk langsung masuk &amp; terhubung dalam 1 klik (tanpa kode), atau\n` +
+      `• Ketik /start jika ingin menghubungkan akun Email/Google yang sudah ada.`,
+    oneTapWebLoginMarkup()
   );
 }
 
@@ -942,13 +959,14 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       return;
     }
 
-    if (cmd === "/start" || cmd === "/help" || cmd === "/link") {
+    if (cmd === "/start" || cmd === "/help" || cmd === "/link" || cmd === "/login") {
       await clearChatSession(chatId);
       if (profile) {
-        await sendBotMessage(
+        await sendBotMessageWithMarkup(
           chatId,
           `👋 Halo <b>${escapeHtml(profile.name)}</b>!\nAkun website kamu sudah terhubung dengan bot ini.\n\n` +
-            buildMenuLines(true, admin)
+            buildMenuLines(true, admin),
+          oneTapWebLoginMarkup()
         );
         return;
       }
@@ -957,22 +975,23 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       const adminMenuPart = admin ? `\n\n${buildMenuLines(false, true)}` : "";
 
       if (!issued) {
-        await sendBotMessage(
+        await sendBotMessageWithMarkup(
           chatId,
           `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-            `Kamu dapat langsung masuk dengan akun Telegram di ${SITE_BASE_URL}/login.\n` +
-            `Fitur kode hubungkan akun sedang disiapkan.${adminMenuPart}`
+            `Tekan tombol <b>Masuk Otomatis ke Website</b> di bawah untuk langsung login &amp; terhubung tanpa kode.${adminMenuPart}`,
+          oneTapWebLoginMarkup()
         );
         return;
       }
 
-      await sendBotMessage(
+      await sendBotMessageWithMarkup(
         chatId,
         `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-          `• <b>Pengguna baru / Login Telegram:</b> langsung klik <i>Lanjutkan dengan Telegram</i> di ${SITE_BASE_URL}/login (otomatis terhubung tanpa kode).\n` +
-          `• <b>Sudah punya akun Email/Google:</b> masukkan kode berikut di ${SITE_BASE_URL}/profil → kartu <b>Notifikasi Telegram</b>:\n` +
+          `• <b>Masuk langsung dengan Telegram (Tanpa Kode):</b> tekan tombol <b>🚀 Masuk Otomatis ke Website</b> di bawah.\n` +
+          `• <b>Sudah punya akun Email/Google:</b> buka ${SITE_BASE_URL}/profil → kartu <b>Notifikasi Telegram</b> → masukkan kode:\n` +
           `<code>${escapeHtml(issued.code)}</code> <i>(berlaku 10 menit)</i>\n\n` +
-          `/faq — lihat informasi harga &amp; cara pakai${adminMenuPart}`
+          `/faq — lihat informasi harga &amp; cara pakai${adminMenuPart}`,
+        oneTapWebLoginMarkup()
       );
       return;
     }

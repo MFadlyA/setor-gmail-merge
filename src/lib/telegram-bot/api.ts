@@ -7,7 +7,16 @@ const MAX_TELEGRAM_TEXT_LENGTH = 4000;
 export type InlineKeyboardButton =
   | { text: string; callback_data: string }
   | { text: string; url: string }
-  | { text: string; web_app: { url: string } };
+  | { text: string; web_app: { url: string } }
+  | {
+      text: string;
+      login_url: {
+        url: string;
+        forward_text?: string;
+        bot_username?: string;
+        request_write_access?: boolean;
+      };
+    };
 
 export interface InlineKeyboardMarkup {
   inline_keyboard: InlineKeyboardButton[][];
