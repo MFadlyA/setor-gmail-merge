@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminEmails as getWhitelistedAdminEmails } from "@/lib/admin-whitelist";
 import { getSupabaseAdminConfig } from "@/lib/supabase/admin";
+import { checkRateLimitByKey, getClientIp } from "@/lib/security/rate-limiter";
+import { logAuditEvent } from "@/lib/security/audit-logger";
 
 function getAdminEmails(): Set<string> {
   return new Set(getWhitelistedAdminEmails());
+}
+
+function isVulnerabilityScanPath(pathname: string): boolean {
+  return /^\/(?:\.env(?:\..+)?|\.git(?:\/|$)|wp-admin(?:\/|$)|wp-login\.php|xmlrpc\.php|phpmyadmin(?:\/|$)|phpinfo\.php|vendor\/phpunit|actuator(?:\/|$)|server-status|config\.php)/i.test(
+    pathname
+  );
 }
 
 const isDev = process.env.NODE_ENV === "development";
@@ -149,6 +157,25 @@ async function verifyTokenWithSupabase(
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // Block & silently record vulnerability scanner probes (.env, .git, wp-admin, etc.) for daily summary
+  if (isVulnerabilityScanPath(pathname)) {
+    const ip = getClientIp(req);
+    const logQuota = checkRateLimitByKey(`scan_probe_log:${ip}`, {
+      maxRequests: 5,
+      windowMs: 60_000,
+    });
+    if (logQuota.success) {
+      void logAuditEvent({
+        event: "SCAN_PROBE_BLOCKED",
+        severity: "INFO",
+        ip,
+        country: req.headers.get("cf-ipcountry") || null,
+        details: { path: pathname.slice(0, 120) },
+      });
+    }
+    return applySecurityHeaders(new NextResponse("Not Found", { status: 404 }));
+  }
 
   // Enforce canonical www host on public/UI routes without interrupting /api/* webhooks
   const rawHost = (req.headers.get("host") || req.nextUrl.hostname || "")

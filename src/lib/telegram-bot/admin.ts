@@ -17,6 +17,10 @@ import {
   buildSingleWdAdminMarkup,
 } from "./admin-actions";
 import {
+  buildSecurityScanSummaryLines,
+  runPeriodicAnomalyScan,
+} from "./anomalies";
+import {
   categoryLabel,
   escapeHtml,
   formatRupiah,
@@ -176,6 +180,11 @@ export async function buildDaySummary(range: {
       ? formatRupiah(mda.balanceIdr)
       : "tidak tersedia";
 
+  const securityLines = await buildSecurityScanSummaryLines({
+    startIso: range.startIso,
+    endIso: range.endIso,
+  });
+
   return [
     `📊 <b>${escapeHtml(range.label)}</b>`,
     `• Setoran masuk: <b>${depositsInCount}</b>`,
@@ -186,6 +195,7 @@ export async function buildDaySummary(range: {
     `• WD ditolak: <b>${wdRejectedCount}</b>`,
     `• Antrean saat ini: Dicek <b>${queuePendingCount}</b> • Butuh Tindakan <b>${queueIssueCount}</b> • WD diproses <b>${queueWdCount}</b>`,
     `• Saldo MDA: <b>${mdaText}</b>`,
+    ...securityLines,
     `🔗 ${SITE_BASE_URL}/admin`,
   ].join("\n");
 }
@@ -651,6 +661,13 @@ export async function runTelegramCronTasksSafe(): Promise<void> {
     }
   } catch (err) {
     console.warn("[TG_CRON_DAILY_ERR]", err instanceof Error ? err.message : String(err));
+  }
+
+  // 5. Deteksi anomali berkala (setiap 15 menit, cooldown 12 jam per pola)
+  try {
+    await runPeriodicAnomalyScan(state, nowMs);
+  } catch (err) {
+    console.warn("[TG_CRON_ANOMALY_ERR]", err instanceof Error ? err.message : String(err));
   }
 
   await saveBotState(state);

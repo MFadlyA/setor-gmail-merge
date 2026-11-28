@@ -19,6 +19,7 @@ import {
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
 import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
 import { notifyAdminWithdrawalIssue } from "@/lib/telegram-bot/admin";
+import { notifyHighValueNewDanaAnomaly } from "@/lib/telegram-bot/anomalies";
 
 export interface ExecuteUserWithdrawalParams {
   userId: string;
@@ -310,6 +311,17 @@ export async function executeUserWithdrawal(
   const verifiedCustomerName = sanitizeInputText(inquiry.customerName || "Pengguna DANA", 120);
   const isAutoDisburseEligible = requestedAmount <= AUTO_DISBURSE_MAX_AMOUNT;
 
+  // Cheap pre-check for Bagian 4 anomaly: >Rp100.000 to a brand-new DANA number for this user
+  let isFirstTimeHighValueDana = false;
+  if (requestedAmount > 100_000) {
+    const { count: priorPhoneCount } = await supabaseAdmin
+      .from("withdrawals")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("account_number", phoneCheck.cleaned);
+    isFirstTimeHighValueDana = (priorPhoneCount ?? 0) === 0;
+  }
+
   const currentWithdrawn = Number(currentWallet.total_withdrawn) || 0;
   const newBalance = currentBalance - requestedAmount;
   const newTotalWithdrawn = currentWithdrawn + requestedAmount;
@@ -398,6 +410,16 @@ export async function executeUserWithdrawal(
   }
 
   const wdId = withdrawalData.id;
+
+  if (isFirstTimeHighValueDana) {
+    notifyHighValueNewDanaAnomaly({
+      userId,
+      userEmail,
+      withdrawalId: wdId,
+      phoneNumber: phoneCheck.cleaned,
+      amount: requestedAmount,
+    });
+  }
 
   if (!isAutoDisburseEligible) {
     await supabaseAdmin.from("transactions").insert({

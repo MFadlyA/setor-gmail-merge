@@ -8,6 +8,8 @@ export interface BotState {
   last_mda_low_alert_at?: string;
   last_queue_alert_at?: string;
   last_daily_summary_date?: string;
+  last_anomaly_scan_at?: string;
+  anomaly_sent_map?: Record<string, string>;
 }
 
 export async function loadBotState(): Promise<BotState> {

@@ -104,14 +104,16 @@ Proyek ini memiliki konfigurasi Cloudflare Worker terpisah untuk **Staging** (`s
 
 ---
 
-## 🤖 Bot Telegram (Tahap 1–2)
+## 🤖 Bot Telegram & Login Telegram (Tahap 1–5)
 
-Bot `@WinterSetorGmailBot` melayani notifikasi dan query baca-saja untuk user & admin via webhook (`POST /api/telegram/webhook`):
+Bot `@WinterSetorGmailBot` melayani user & admin dalam satu bot (sekaligus bot alert sistem):
 
-- **Perintah User (chat terhubung):** `/start`, `/status`, `/saldo`, `/faq` (serta pertanyaan teks bebas), `/unlink`
-- **Perintah Admin (`TELEGRAM_ADMIN_CHAT_ID`):** `/setoran` (lihat antrean pending), `/saldo` (MDA + saldo user + WD hari ini), `/hariini`
+- **Login dengan Telegram di Web (`/login`):** Tombol *Lanjutkan dengan Telegram* berdampingan dengan Google (`GET/POST /api/auth/telegram`, verifikasi HMAC-SHA256 + `auth_date` ≤ 24 jam, otomatis mengisi `profiles.telegram_chat_id`). Wajib daftarkan domain di BotFather: `/setdomain` → `www.setorgmail.com`.
+- **Perintah User:** `/start`, `/setor` (validasi Gmail + buka Mini App `/telegram/setor` ber-`initData` untuk password & 2FA; pesan berisi password di chat otomatis dihapus), `/wd` (tarik ke DANA dengan inquiry + konfirmasi 2 ketukan), `/status`, `/saldo`, `/riwayat`, `/lapor <pesan>`, `/faq`, `/unlink`.
+- **Perintah Admin (`TELEGRAM_ADMIN_CHAT_ID`):** `/setoran` (Terima/Tolak 2 ketukan + tulis `audit_logs`), `/wd` (ACC/Tolak WD 2 ketukan + tulis `audit_logs`), `/antrean`, `/saldo`, `/hariini`, `/anomali`.
 - **Migrasi DB (dijalankan manual oleh owner di Supabase SQL Editor):**
-  `supabase/migrations/20261128_telegram_linking.sql`
+  - `supabase/migrations/20261128_telegram_linking.sql`
+  - `supabase/migrations/20261129_telegram_bot_sessions.sql`
 - **Env Production (Cloudflare Runtime):**
   - Secret `TELEGRAM_BOT_TOKEN` (dipakai bersama bot & alert sistem)
   - Secret `TELEGRAM_WEBHOOK_SECRET` (buat dengan `openssl rand -hex 32`)

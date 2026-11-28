@@ -41,6 +41,7 @@ import {
   renderSingleDepositCard,
   renderSingleWdCard,
 } from "./admin-actions";
+import { buildOnDemandAnomalyReport } from "./anomalies";
 import { answerFreeText, buildFaqText } from "./faq";
 import {
   categoryLabel,
@@ -100,11 +101,12 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
     lines.push(
       ``,
       `<b>Perintah Admin:</b>`,
-      `/setoran — lihat antrean setoran pending`,
-      `/wd — lihat WD menunggu persetujuan admin`,
+      `/setoran — antrean pending + tombol Terima/Tolak`,
+      `/wd — WD menunggu ACC + tombol ACC/Tolak`,
       `/antrean — hitungan antrean &amp; status hari ini`,
       `/saldo — saldo MDA &amp; statistik WD hari ini`,
-      `/hariini — ringkasan hari ini`
+      `/hariini — ringkasan hari ini &amp; scan`,
+      `/anomali — cek anomali &amp; keamanan saat ini`
     );
   }
 
@@ -1297,6 +1299,16 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       }
       const html = await buildAdminAntreanText();
       await sendBotMessage(chatId, html);
+      return;
+    }
+
+    if (cmd === "/anomali") {
+      if (!admin) {
+        await sendBotMessage(chatId, `⛔ Perintah ini tidak diizinkan.`);
+        return;
+      }
+      const report = await buildOnDemandAnomalyReport();
+      await sendBotMessageWithMarkup(chatId, report.html, report.markup);
       return;
     }
 

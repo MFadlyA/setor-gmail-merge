@@ -4,6 +4,7 @@ import { verifyIsAdmin } from "@/lib/auth-helpers";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { trackAndAlertAdminLoginFailure } from "@/lib/telegram-bot/anomalies";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +69,7 @@ export async function POST(req: NextRequest) {
     // 3. Cryptographically verify the session token with Supabase Auth
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     if (error || !data?.user) {
+      trackAndAlertAdminLoginFailure(clientIp);
       await logAuditEvent({
         event: "AUTH_FAILED",
         severity: "WARNING",
@@ -100,6 +102,7 @@ export async function POST(req: NextRequest) {
         userAgent,
       });
     } else {
+      trackAndAlertAdminLoginFailure(clientIp);
       await logAuditEvent({
         event: "UNAUTHORIZED_ACCESS_ATTEMPT",
         severity: "WARNING",
