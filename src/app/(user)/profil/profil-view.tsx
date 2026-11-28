@@ -27,6 +27,7 @@ import { useUserProfile } from "@/context/user-profile-context";
 import { supabase } from "@/lib/supabase";
 import { cn, formatDateTime, formatIDR } from "@/lib/utils";
 import { TarikSaldoModal } from "@/app/(user)/saldo/tarik-saldo-modal";
+import { TelegramLinkCard } from "@/app/(user)/profil/telegram-link-card";
 import {
   EWALLET_CONFIGS,
   type EWalletMethod,
@@ -426,6 +427,11 @@ export function ProfilView() {
               </div>
             </div>
           </section>
+        </Reveal>
+
+        {/* Card 1.5: Notifikasi Telegram Linking */}
+        <Reveal delay={80}>
+          <TelegramLinkCard />
         </Reveal>
 
         {/* Section 2: Riwayat Transaksi (Termasuk Penarikan, Refund & Bonus) */}

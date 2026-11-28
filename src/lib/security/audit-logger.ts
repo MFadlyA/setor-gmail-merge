@@ -16,7 +16,8 @@ export interface AuditLogEntry {
     | "DANA_WEBHOOK_NOTIFY"
     | "CMS_CONFIG_UPDATE"
     | "ADMIN_CREDENTIAL_ACCESS"
-    | "SERVER_ERROR_5XX";
+    | "SERVER_ERROR_5XX"
+    | "TELEGRAM_LINK_CHANGE";
   severity?: "CRITICAL" | "WARNING" | "INFO";
   actorId?: string | null;
   actorEmail?: string | null;

@@ -4,6 +4,7 @@ import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { reportServerError5xx } from "@/lib/security/error-reporter";
 import { runDanaReconciliation } from "@/lib/dana/reconcile";
+import { runTelegramCronTasksSafe } from "@/lib/telegram-bot/admin";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,8 @@ async function handleCron(req: NextRequest) {
     );
   }
 
+  let response: NextResponse;
+
   try {
     const summary = await runDanaReconciliation({ limit: 25 });
 
@@ -119,7 +122,7 @@ async function handleCron(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(
+    response = NextResponse.json(
       {
         ...summary,
         prunedWebhookLogsCount,
@@ -134,8 +137,11 @@ async function handleCron(req: NextRequest) {
       error: err,
       ip: "cron",
     });
-    return NextResponse.json({ success: false, error: msg }, { status: 500 });
+    response = NextResponse.json({ success: false, error: msg }, { status: 500 });
   }
+
+  await runTelegramCronTasksSafe();
+  return response;
 }
 
 export async function POST(req: NextRequest) {

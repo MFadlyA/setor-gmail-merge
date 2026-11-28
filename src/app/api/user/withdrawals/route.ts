@@ -20,6 +20,8 @@ import {
   inquireDanaAccount,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
+import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
+import { notifyAdminWithdrawalIssue } from "@/lib/telegram-bot/admin";
 
 export const dynamic = "force-dynamic";
 
@@ -551,6 +553,15 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      notifyUserWithdrawalResult({
+        userId: user.id,
+        withdrawalId: wdId,
+        outcome: "success",
+        amount: requestedAmount,
+        netAmount: cleanNet,
+        accountNumber: phoneCheck.cleaned,
+      });
+
       return NextResponse.json({
         success: true,
         id: wdId,
@@ -613,6 +624,13 @@ export async function POST(req: NextRequest) {
         reference_id: wdId,
       });
 
+      notifyAdminWithdrawalIssue({
+        withdrawalId: wdId,
+        amount: requestedAmount,
+        kind: "pending_reconcile",
+        responseCode: disburseRes.responseCode,
+      });
+
       return NextResponse.json({
         success: true,
         id: wdId,
@@ -645,6 +663,23 @@ export async function POST(req: NextRequest) {
         withdrawalId: wdId,
         userId: user.id,
         amount: requestedAmount,
+      });
+
+      notifyUserWithdrawalResult({
+        userId: user.id,
+        withdrawalId: wdId,
+        outcome: "rejected",
+        amount: requestedAmount,
+        netAmount: cleanNet,
+        accountNumber: phoneCheck.cleaned,
+        reason: "Pencairan gagal diproses oleh DANA.",
+      });
+
+      notifyAdminWithdrawalIssue({
+        withdrawalId: wdId,
+        amount: requestedAmount,
+        kind: "auto_failed",
+        responseCode: disburseRes.responseCode,
       });
     }
 

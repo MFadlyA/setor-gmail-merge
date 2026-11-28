@@ -101,3 +101,23 @@ Proyek ini memiliki konfigurasi Cloudflare Worker terpisah untuk **Staging** (`s
 - **Error Monitoring (Sentry & Telegram 5xx Fallback):**
   - Tambahkan `SENTRY_DSN` (dan opsional `NEXT_PUBLIC_SENTRY_DSN`) pada Worker Secrets/Vars untuk mengaktifkan pelacakan error ke Sentry (jika belum diisi, integrasi Sentry otomatis nonaktif tanpa error).
   - Setiap respons `>= 500` pada endpoint `/api/*` atau uncaught Worker exception juga mengirim alert kritis ke Telegram (`TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID`).
+
+---
+
+## 🤖 Bot Telegram (Tahap 1–2)
+
+Bot `@WinterSetorGmailBot` melayani notifikasi dan query baca-saja untuk user & admin via webhook (`POST /api/telegram/webhook`):
+
+- **Perintah User (chat terhubung):** `/start`, `/status`, `/saldo`, `/faq` (serta pertanyaan teks bebas), `/unlink`
+- **Perintah Admin (`TELEGRAM_ADMIN_CHAT_ID`):** `/setoran` (lihat antrean pending), `/saldo` (MDA + saldo user + WD hari ini), `/hariini`
+- **Migrasi DB (dijalankan manual oleh owner di Supabase SQL Editor):**
+  `supabase/migrations/20261128_telegram_linking.sql`
+- **Env Production (Cloudflare Runtime):**
+  - Secret `TELEGRAM_BOT_TOKEN` (dipakai bersama bot & alert sistem)
+  - Secret `TELEGRAM_WEBHOOK_SECRET` (buat dengan `openssl rand -hex 32`)
+  - Variable `TELEGRAM_ADMIN_CHAT_ID` (`6607965919`)
+- **Daftarkan Webhook Telegram (jalankan sekali):**
+  ```bash
+  curl -sS "https://api.telegram.org/bot<TOKEN>/setWebhook" -d "url=https://www.setorgmail.com/api/telegram/webhook" -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>" -d 'allowed_updates=["message"]'
+  ```
+- **Catatan Operasional:** Notifikasi ringkasan/aktivitas admin (pengelompokan anti-spam >3 item dalam 10 menit, cek MDA rendah, antrean >20, ringkasan harian 07:00 WIB) berjalan lewat cron `*/5` di Worker production (latensi ≤ 5 menit). Worker staging tidak memiliki cron trigger (`triggers.crons: []`).

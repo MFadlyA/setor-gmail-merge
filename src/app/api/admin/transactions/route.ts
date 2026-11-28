@@ -11,6 +11,7 @@ import {
   queryTopUpStatus,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
+import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
 
 async function safeUpdateWdRow(
   id: string,
@@ -304,6 +305,18 @@ export async function PATCH(req: NextRequest) {
               .update({ status: "success" })
               .eq("reference_id", id)
               .eq("type", "withdrawal");
+
+            notifyUserWithdrawalResult({
+              userId: String(wd.user_id),
+              withdrawalId: id,
+              outcome: "success",
+              amount: Number(wd.amount) || 0,
+              netAmount: Math.max(
+                0,
+                Number(wd.net_amount) || Number(wd.amount) - Number(wd.tax_fee || 0)
+              ),
+              accountNumber: String(wd.account_number || ""),
+            });
           }
 
           if (mapped.wd === "ditolak") {
@@ -438,6 +451,15 @@ export async function PATCH(req: NextRequest) {
             },
           });
 
+          notifyUserWithdrawalResult({
+            userId: String(wd.user_id),
+            withdrawalId: id,
+            outcome: "success",
+            amount: Number(wd.amount) || 0,
+            netAmount: netAmountToSend,
+            accountNumber: String(wd.account_number || ""),
+          });
+
           return NextResponse.json({
             success: true,
             referenceNo: disburseRes.referenceNo,
@@ -503,6 +525,16 @@ export async function PATCH(req: NextRequest) {
             .eq("type", "withdrawal");
 
           await refundUserWithdrawalBalance(wd);
+
+          notifyUserWithdrawalResult({
+            userId: String(wd.user_id),
+            withdrawalId: id,
+            outcome: "rejected",
+            amount: Number(wd.amount) || 0,
+            netAmount: netAmountToSend,
+            accountNumber: String(wd.account_number || ""),
+            reason: "Pencairan gagal diproses oleh DANA.",
+          });
         }
 
         return NextResponse.json(
@@ -561,6 +593,33 @@ export async function PATCH(req: NextRequest) {
           amount: wd.amount,
         },
       });
+
+      if (mapped.wd === "berhasil") {
+        notifyUserWithdrawalResult({
+          userId: String(wd.user_id),
+          withdrawalId: id,
+          outcome: "success",
+          amount: Number(wd.amount) || 0,
+          netAmount: Math.max(
+            0,
+            Number(wd.net_amount) || Number(wd.amount) - Number(wd.tax_fee || 0)
+          ),
+          accountNumber: String(wd.account_number || ""),
+        });
+      } else if (mapped.wd === "ditolak" && wasPending) {
+        notifyUserWithdrawalResult({
+          userId: String(wd.user_id),
+          withdrawalId: id,
+          outcome: "rejected",
+          amount: Number(wd.amount) || 0,
+          netAmount: Math.max(
+            0,
+            Number(wd.net_amount) || Number(wd.amount) - Number(wd.tax_fee || 0)
+          ),
+          accountNumber: String(wd.account_number || ""),
+          reason: adminNote || undefined,
+        });
+      }
 
       return NextResponse.json({
         success: true,

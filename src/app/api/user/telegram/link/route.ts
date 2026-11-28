@@ -1,0 +1,309 @@
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { validateCsrf } from "@/lib/security/csrf";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
+import { logAuditEvent } from "@/lib/security/audit-logger";
+import { sanitizeErrorMessage } from "@/lib/security";
+import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml } from "@/lib/telegram-bot/format";
+import { consumeLinkCode } from "@/lib/telegram-bot/link";
+
+export const dynamic = "force-dynamic";
+
+function extractBearerOrCookieToken(req: NextRequest): string | null {
+  const authHeader = req.headers.get("authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return (
+    req.cookies.get("sb-access-token")?.value ||
+    req.cookies.get("sb-auth-token")?.value ||
+    null
+  );
+}
+
+async function authenticateUser(req: NextRequest) {
+  const token = extractBearerOrCookieToken(req);
+  if (!token) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Akses ditolak: Sesi login tidak ditemukan." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(token);
+  if (authErr || !authData?.user) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Akses ditolak: Sesi login tidak sah atau kedaluwarsa." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  return { user: authData.user, response: null };
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await authenticateUser(req);
+  if (!auth.user) return auth.response!;
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("profiles")
+      .select("telegram_chat_id, telegram_linked_at, notify_telegram")
+      .eq("id", auth.user.id)
+      .maybeSingle();
+
+    if (error) {
+      return NextResponse.json({ success: true, available: false });
+    }
+
+    return NextResponse.json({
+      success: true,
+      available: true,
+      linked: Boolean(data?.telegram_chat_id),
+      linkedAt: data?.telegram_linked_at || null,
+      notifyTelegram: data?.notify_telegram !== false,
+    });
+  } catch {
+    return NextResponse.json({ success: true, available: false });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const csrf = validateCsrf(req);
+  if (!csrf.valid) {
+    return NextResponse.json(
+      { success: false, error: "Akses ditolak: Validasi keamanan permintaan gagal." },
+      { status: 403 }
+    );
+  }
+
+  const rl = checkRateLimit(req, { maxRequests: 10, windowMs: 10 * 60_000 }, "tg_link");
+  if (!rl.success) {
+    return NextResponse.json(
+      { success: false, error: "Terlalu banyak percobaan. Silakan coba beberapa saat lagi." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
+  const auth = await authenticateUser(req);
+  if (!auth.user) return auth.response!;
+
+  try {
+    const body = await req.json().catch(() => null);
+    const code = typeof body?.code === "string" ? body.code.trim() : "";
+    if (!/^\d{6}$/.test(code)) {
+      return NextResponse.json(
+        { success: false, error: "Kode harus terdiri dari 6 digit angka." },
+        { status: 400 }
+      );
+    }
+
+    const chatId = await consumeLinkCode(code);
+    if (!chatId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Kode tidak valid atau sudah kedaluwarsa. Ketik /start di @WinterSetorGmailBot untuk kode baru.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+
+    // Ensure Telegram chat isn't bound to another account (unique constraint)
+    await supabaseAdmin
+      .from("profiles")
+      .update({
+        telegram_chat_id: null,
+        telegram_linked_at: null,
+        updated_at: nowIso,
+      })
+      .eq("telegram_chat_id", chatId)
+      .neq("id", auth.user.id);
+
+    const { data: updatedProfile, error: updateErr } = await supabaseAdmin
+      .from("profiles")
+      .update({
+        telegram_chat_id: chatId,
+        telegram_linked_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq("id", auth.user.id)
+      .select("name")
+      .maybeSingle();
+
+    if (updateErr) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: sanitizeErrorMessage(updateErr, "Gagal menghubungkan akun Telegram."),
+        },
+        { status: 500 }
+      );
+    }
+
+    await logAuditEvent({
+      event: "TELEGRAM_LINK_CHANGE",
+      severity: "INFO",
+      actorId: auth.user.id,
+      actorEmail: auth.user.email,
+      targetId: auth.user.id,
+      ip: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+      details: { action: "LINK" },
+    });
+
+    const displayName = escapeHtml(
+      updatedProfile?.name || auth.user.email?.split("@")[0] || "Pengguna"
+    );
+    runInBackground(() =>
+      sendBotMessage(
+        chatId,
+        `✅ Akun website terhubung: <b>${displayName}</b>. Ketik /status untuk melihat setoranmu.`
+      )
+    );
+
+    return NextResponse.json({
+      success: true,
+      linked: true,
+      linkedAt: nowIso,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: sanitizeErrorMessage(err, "Gagal menghubungkan akun Telegram.") },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const csrf = validateCsrf(req);
+  if (!csrf.valid) {
+    return NextResponse.json(
+      { success: false, error: "Akses ditolak: Validasi keamanan permintaan gagal." },
+      { status: 403 }
+    );
+  }
+
+  const auth = await authenticateUser(req);
+  if (!auth.user) return auth.response!;
+
+  try {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body.notifyTelegram !== "boolean") {
+      return NextResponse.json(
+        { success: false, error: "Nilai notifyTelegram tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const { error } = await supabaseAdmin
+      .from("profiles")
+      .update({
+        notify_telegram: body.notifyTelegram,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", auth.user.id);
+
+    if (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: sanitizeErrorMessage(error, "Gagal memperbarui pengaturan notifikasi."),
+        },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      notifyTelegram: body.notifyTelegram,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: sanitizeErrorMessage(err, "Gagal memperbarui pengaturan notifikasi."),
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const csrf = validateCsrf(req);
+  if (!csrf.valid) {
+    return NextResponse.json(
+      { success: false, error: "Akses ditolak: Validasi keamanan permintaan gagal." },
+      { status: 403 }
+    );
+  }
+
+  const auth = await authenticateUser(req);
+  if (!auth.user) return auth.response!;
+
+  try {
+    const { data: existing } = await supabaseAdmin
+      .from("profiles")
+      .select("telegram_chat_id")
+      .eq("id", auth.user.id)
+      .maybeSingle();
+
+    const oldChatId = existing?.telegram_chat_id ? String(existing.telegram_chat_id) : null;
+
+    const { error } = await supabaseAdmin
+      .from("profiles")
+      .update({
+        telegram_chat_id: null,
+        telegram_linked_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", auth.user.id);
+
+    if (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: sanitizeErrorMessage(error, "Gagal memutuskan hubungan Telegram."),
+        },
+        { status: 500 }
+      );
+    }
+
+    await logAuditEvent({
+      event: "TELEGRAM_LINK_CHANGE",
+      severity: "INFO",
+      actorId: auth.user.id,
+      actorEmail: auth.user.email,
+      targetId: auth.user.id,
+      ip: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+      details: { action: "UNLINK" },
+    });
+
+    if (oldChatId) {
+      runInBackground(() =>
+        sendBotMessage(oldChatId, `🔌 Akun website diputus dari bot.`)
+      );
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: sanitizeErrorMessage(err, "Gagal memutuskan hubungan Telegram."),
+      },
+      { status: 500 }
+    );
+  }
+}

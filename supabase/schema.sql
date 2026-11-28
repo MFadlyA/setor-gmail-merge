@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   avatar_url text,
   whatsapp_channel_url text DEFAULT 'https://www.whatsapp.com/channel/0029VbEImqX7j6gFzKU9Qy1Y'::text,
   dana_number character varying,
+  telegram_chat_id text UNIQUE,
+  telegram_linked_at timestamp with time zone,
+  notify_telegram boolean NOT NULL DEFAULT true,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   CONSTRAINT profiles_pkey PRIMARY KEY (id),
@@ -161,6 +164,15 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   CONSTRAINT app_settings_pkey PRIMARY KEY (key)
 );
 
+CREATE TABLE IF NOT EXISTS public.telegram_link_codes (
+  code text PRIMARY KEY CHECK (code ~ '^[0-9]{6}$'),
+  chat_id text NOT NULL,
+  expires_at timestamp with time zone NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now())
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_chat ON public.telegram_link_codes (chat_id);
+CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_expires ON public.telegram_link_codes (expires_at);
+
 -- ------------------------------------------------------------------------------
 -- 12. TABEL: REFERRAL MISSIONS, REFERRALS & BONUS HISTORY (OPTIONAL SUPPORT)
 -- ------------------------------------------------------------------------------
@@ -288,6 +300,8 @@ BEGIN
       RAISE EXCEPTION 'Akses ditolak: Tidak dapat membuat profil untuk pengguna lain.';
     END IF;
     NEW.role := 'User';
+    NEW.telegram_chat_id := NULL;
+    NEW.telegram_linked_at := NULL;
     RETURN NEW;
   ELSIF TG_OP = 'UPDATE' THEN
     IF NEW.id IS DISTINCT FROM OLD.id THEN
@@ -298,6 +312,10 @@ BEGIN
     END IF;
     IF NEW.role IS DISTINCT FROM OLD.role THEN
       RAISE EXCEPTION 'Akses ditolak: Anda tidak memiliki izin untuk mengubah role akun.';
+    END IF;
+    IF NEW.telegram_chat_id IS DISTINCT FROM OLD.telegram_chat_id
+       OR NEW.telegram_linked_at IS DISTINCT FROM OLD.telegram_linked_at THEN
+      RAISE EXCEPTION 'Akses ditolak: Hubungan Telegram hanya dapat diubah melalui server.';
     END IF;
     RETURN NEW;
   END IF;
@@ -320,6 +338,8 @@ ALTER TABLE public.withdrawals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.setor_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.telegram_link_codes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.telegram_link_codes FROM anon, authenticated;
 ALTER TABLE public.email_checker_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.referral_missions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.referrals ENABLE ROW LEVEL SECURITY;

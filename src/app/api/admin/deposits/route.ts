@@ -3,6 +3,7 @@ import { supabaseAdmin, fetchAllRows } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
 import {
   ISSUE_DEPOSIT_STATUSES,
   isAcceptedDepositStatus,
@@ -344,6 +345,27 @@ export async function PATCH(req: NextRequest) {
         adminNote,
       },
     });
+
+    if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
+      notifyUserDepositResult({
+        userId: String(deposit.user_id),
+        gmail: String(deposit.gmail || ""),
+        outcome: "accepted",
+        amount: Number(deposit.amount) || 1500,
+      });
+    } else if (
+      canonicalStatus === "ditolak" &&
+      prevLower !== "ditolak" &&
+      prevLower !== "rejected"
+    ) {
+      notifyUserDepositResult({
+        userId: String(deposit.user_id),
+        gmail: String(deposit.gmail || ""),
+        outcome: "rejected",
+        amount: Number(deposit.amount) || 0,
+        reason: adminNote?.trim() || undefined,
+      });
+    }
 
     return NextResponse.json({
       success: true,

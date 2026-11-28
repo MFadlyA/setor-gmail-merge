@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getDanaConfig } from "./client";
 import { queryTopUpStatus } from "./disbursement";
 import { atomicRefundWithdrawal } from "./refund";
+import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
 
 export interface ReconcileSummaryResult {
   success: boolean;
@@ -174,6 +175,18 @@ export async function runDanaReconciliation(options?: {
           .update({ status: "success" })
           .eq("reference_id", wdId)
           .eq("type", "withdrawal");
+
+        const wdAmount = Number(wd.amount) || 0;
+        const wdNet = Math.max(0, Number(wd.net_amount) || wdAmount - (Number(wd.tax_fee) || 0));
+        notifyUserWithdrawalResult({
+          userId: String(wd.user_id),
+          withdrawalId: wdId,
+          outcome: "success",
+          amount: wdAmount,
+          netAmount: wdNet,
+          accountNumber: String(wd.account_number || ""),
+        });
+
         settledSuccessCount++;
       }
     } else if (statusRes.mappedOutcome === "FAILED") {
@@ -203,6 +216,19 @@ export async function runDanaReconciliation(options?: {
           userId: String(wd.user_id),
           amount: Number(wd.amount) || 0,
         });
+
+        const wdAmount = Number(wd.amount) || 0;
+        const wdNet = Math.max(0, Number(wd.net_amount) || wdAmount - (Number(wd.tax_fee) || 0));
+        notifyUserWithdrawalResult({
+          userId: String(wd.user_id),
+          withdrawalId: wdId,
+          outcome: "rejected",
+          amount: wdAmount,
+          netAmount: wdNet,
+          accountNumber: String(wd.account_number || ""),
+          reason: "Pencairan gagal diproses oleh DANA.",
+        });
+
         refundedCount++;
       }
     } else {

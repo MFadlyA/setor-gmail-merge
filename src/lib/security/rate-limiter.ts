@@ -68,6 +68,28 @@ export function getClientIp(req: NextRequest): string {
   return "127.0.0.1";
 }
 
+export function checkRateLimitByKey(
+  key: string,
+  config: RateLimitConfig
+): { success: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  pruneRateLimitStore(now);
+
+  const record = rateLimitStore.get(key);
+  if (!record || record.resetAt <= now) {
+    rateLimitStore.set(key, { count: 1, resetAt: now + config.windowMs });
+    return { success: true, retryAfterSeconds: 0 };
+  }
+
+  if (record.count >= config.maxRequests) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((record.resetAt - now) / 1000));
+    return { success: false, retryAfterSeconds };
+  }
+
+  record.count += 1;
+  return { success: true, retryAfterSeconds: 0 };
+}
+
 /**
  * Checks if request exceeds rate limit
  */
