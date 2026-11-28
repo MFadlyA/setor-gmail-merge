@@ -1,3 +1,4 @@
+import { MAX_INSTANT_WITHDRAWAL } from "@/lib/security";
 import type { SiteConfig } from "@/lib/site-config";
 import { AUTO_DISBURSE_MAX_AMOUNT } from "@/lib/dana/disbursement";
 import { formatRupiah } from "./format";
@@ -28,6 +29,10 @@ function faqWithdrawal(cfg: SiteConfig): string {
     `• Penarikan &gt; <b>${autoLimit}</b> menunggu persetujuan admin.\n` +
     `• Minimal penarikan: <b>${formatRupiah(cfg.min_withdrawal)}</b>.`
   );
+}
+
+export function buildHargaText(cfg: SiteConfig): string {
+  return [faqPricing(cfg), faqWithdrawal(cfg), `Maksimal ${formatRupiah(MAX_INSTANT_WITHDRAWAL)} per penarikan. Ketik /setor untuk mulai.`].join("\n\n");
 }
 
 function faqLinking(): string {

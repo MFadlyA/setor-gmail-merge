@@ -1,0 +1,50 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
+import { checkRateLimit, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { isKnownAdminEmail } from "@/lib/admin-whitelist";
+
+const reject = (error: string, status: number) => NextResponse.json({ error }, { status });
+
+export async function POST(req: NextRequest) {
+  if (!checkRateLimit(req, RATE_LIMITS.AUTH, "email_auth").success)
+    return reject("Terlalu banyak percobaan. Coba lagi sebentar.", 429);
+  const body = await req.json().catch(() => null);
+  const { action, email, password, name, token } = body || {};
+  if (!["login", "register"].includes(action) || typeof email !== "string" || typeof password !== "string" ||
+      !email.trim() || !password || (action === "register" && (typeof name !== "string" || !name.trim())))
+    return reject("Lengkapi data akun.", 400);
+  if (typeof token !== "string" || !token.trim() || token.length > 2048)
+    return reject("Selesaikan verifikasi Cloudflare terlebih dahulu.", 400);
+  const secret = readServerEnv("TURNSTILE_SECRET_KEY");
+  if (!secret) return reject("Layanan verifikasi belum tersedia.", 503);
+  try {
+    const verification = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST", body: new URLSearchParams({ secret, response: token }),
+      signal: AbortSignal.timeout(8000), cache: "no-store",
+    });
+    if (!verification.ok) return reject("Cloudflare tidak dapat dihubungi. Coba lagi.", 503);
+    const result = await verification.json();
+    if (result.success !== true || result.action !== action || result.hostname !== req.nextUrl.hostname)
+      return reject("Verifikasi gagal atau kedaluwarsa. Silakan coba lagi.", 403);
+    if (isKnownAdminEmail(email)) return reject("Akun administrator wajib masuk melalui Google.", 403);
+
+    const { supabaseUrl, anonKey } = getSupabaseAdminConfig();
+    const publicKey = anonKey || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!publicKey) return reject("Layanan autentikasi belum tersedia.", 503);
+    const auth = createClient(supabaseUrl, publicKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    }).auth;
+    const credentials = { email: email.trim(), password };
+    const { data, error } = action === "login"
+      ? await auth.signInWithPassword(credentials)
+      : await auth.signUp({ ...credentials, options: { data: { name: name.trim() } } });
+    if (error) return reject(error.message, error.status || 400);
+    const session = data.session;
+    if (!session && action === "login") return reject("Sesi masuk tidak tersedia.", 401);
+    return NextResponse.json({ session: session && { access_token: session.access_token, refresh_token: session.refresh_token } },
+      { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return reject("Layanan autentikasi tidak dapat dihubungi. Coba lagi.", 503);
+  }
+}

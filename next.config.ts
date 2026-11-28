@@ -79,8 +79,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/(.*)",
+        source: "/((?!telegram/).*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/telegram/:path*",
+        headers: securityHeaders.filter(header => header.key !== "X-Frame-Options").map(header =>
+          header.key === "Content-Security-Policy"
+            ? { ...header, value: header.value.replace("frame-ancestors 'none'", "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org") }
+            : header),
       },
     ];
   },

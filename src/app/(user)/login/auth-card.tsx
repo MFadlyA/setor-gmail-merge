@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { TurnstileWidget } from "./turnstile-widget";
 import { toast } from "sonner";
 import {
   Mail,
@@ -23,7 +23,7 @@ import { GoogleButton } from "./google-button";
 import { TelegramButton } from "./telegram-button";
 import { Divider } from "./divider";
 
-import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 
 type AuthMode = "login" | "register" | "forgot";
@@ -92,7 +92,7 @@ export function AuthCard({
   isModal = false,
   initialMode = "login",
 }: AuthCardProps = {}) {
-  const router = useRouter();
+  const [challengeAttempt, setChallengeAttempt] = React.useState(0);
   const [mode, setMode] = React.useState<AuthMode>(initialMode);
 
   React.useEffect(() => {
@@ -231,214 +231,58 @@ export function AuthCard({
     }
   }, []);
 
-  const handleLogin = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleEmailAuth = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isLoading || mode === "forgot") return;
+    const registering = mode === "register";
+    const { email, password } = registering ? registerForm : loginForm;
     const nextErrors: Record<string, string> = {};
-    if (!loginForm.email.trim()) nextErrors.email = "Email wajib diisi";
-    if (!loginForm.password) nextErrors.password = "Password wajib diisi";
+    if (!email.trim()) nextErrors.email = "Email wajib diisi";
+    if (!password) nextErrors.password = "Password wajib diisi";
+    if (registering && password.length < 6) nextErrors.password = "Minimal 6 karakter";
+    if (registering && !registerForm.name.trim()) nextErrors.name = "Nama wajib diisi";
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    const cleanEmail = loginForm.email.trim().toLowerCase();
-
-    // 1. Kebijakan Admin: Hanya diizinkan login melalui Akun Google
-    if (isKnownAdminEmail(cleanEmail)) {
-      toast.error("Akses Khusus Akun Google", {
-        description: "Akun Administrator hanya dapat masuk menggunakan Akun Google. Silakan klik tombol Google di atas.",
-        duration: 6000,
-      });
+    if (Object.keys(nextErrors).length) return;
+    if (isKnownAdminEmail(email)) {
+      toast.error("Akun administrator wajib masuk melalui Google.");
       return;
     }
-
+    const token = new FormData(event.currentTarget).get("cf-turnstile-response");
+    if (!token) {
+      toast.error("Selesaikan verifikasi Cloudflare terlebih dahulu.");
+      return;
+    }
     setIsLoading(true);
     try {
-      if (supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: loginForm.email.trim(),
-          password: loginForm.password,
-        });
-
-        if (error) {
-          toast.error("Gagal Masuk", {
-            description: error.message.toLowerCase().includes("fetch")
-              ? "Gagal terhubung ke Supabase. Pastikan koneksi internet stabil."
-              : error.message,
-          });
-          setIsLoading(false);
-          return;
-        } else if (data?.user) {
-          const userEmail = (data.user.email || "").toLowerCase().trim();
-
-          // 2. Proteksi ganda jika akun admin mencoba login password
-          if (isKnownAdminEmail(userEmail)) {
-            await supabase.auth.signOut();
-            try { localStorage.removeItem("setorgmail_auth"); } catch {}
-            toast.error("Akses Khusus Akun Google", {
-              description: "Akun Administrator wajib masuk menggunakan Akun Google demi keamanan. Silakan klik tombol Google di atas.",
-              duration: 6000,
-            });
-            setIsLoading(false);
-            return;
-          }
-
-          try {
-            localStorage.setItem("setorgmail_auth", "true");
-          } catch { }
-          toast.success("Selamat datang kembali!", {
-            description: "Berhasil masuk.",
-          });
-          const targetUrl = await getPostLoginRedirect(data.user, data.session?.access_token);
-          if (targetUrl === "/admin") {
-            window.location.href = "/admin";
-            return;
-          }
-          if (onSuccess) {
-            onSuccess();
-          } else {
-            window.location.href = targetUrl;
-          }
-          return;
-        }
-      }
-    } catch (e: any) {
-      console.warn("Supabase auth error:", e);
-      toast.error("Gagal Menghubungi Database", {
-        description: e?.message || "Terjadi kendala saat menghubungi server.",
+      const res = await fetch("/api/auth/email", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: mode, email, password, name: registering ? registerForm.name : undefined, token }),
       });
-      setIsLoading(false);
-      return;
-    }
-
-    if (isSupabaseConfigured) {
-      setIsLoading(false);
-      toast.error("Gagal Masuk", { description: "Tidak dapat memverifikasi kredensial." });
-      return;
-    }
-
-    // Fallback mode jika offline / user mock
-    if (isKnownAdminEmail(cleanEmail)) {
-      setIsLoading(false);
-      toast.error("Akses Khusus Akun Google", {
-        description: "Akun Administrator hanya dapat masuk menggunakan Akun Google.",
-      });
-      return;
-    }
-
-    window.setTimeout(() => {
-      setIsLoading(false);
-      try {
-        localStorage.setItem("setorgmail_auth", "true");
-      } catch { }
-      toast.success("Selamat datang kembali!", { description: "Berhasil masuk." });
-      if (onSuccess) {
-        onSuccess();
-      } else {
-        window.location.href = "/";
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Autentikasi gagal.");
+      if (registering && !result.session) {
+        toast.success("Pendaftaran berhasil. Periksa email kamu untuk verifikasi.");
+        switchMode("login");
+        return;
       }
-    }, 600);
-  };
-
-  const handleRegister = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const nextErrors: Record<string, string> = {};
-    if (!registerForm.name.trim()) nextErrors.name = "Nama wajib diisi";
-    if (!registerForm.email.trim()) nextErrors.email = "Email wajib diisi";
-    if (registerForm.password.length < 6)
-      nextErrors.password = "Minimal 6 karakter";
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    const cleanEmail = registerForm.email.trim().toLowerCase();
-    if (isKnownAdminEmail(cleanEmail)) {
-      toast.error("Email Khusus Admin", {
-        description: "Email ini terdaftar sebagai Administrator. Silakan masuk langsung menggunakan Akun Google.",
-        duration: 6000,
-      });
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      if (supabase) {
-        const { data, error } = await supabase.auth.signUp({
-          email: registerForm.email.trim(),
-          password: registerForm.password,
-          options: {
-            data: {
-              name: registerForm.name.trim(),
-            },
-          },
-        });
-
-        if (error) {
-          toast.error("Pendaftaran Gagal", { description: error.message });
-          setIsLoading(false);
-          return;
-        } else if (data?.user) {
-          // Buat entri profil default jika belum ada (wallet dibuat otomatis oleh trigger DB)
-          try {
-            await supabase.from("profiles").upsert(
-              {
-                id: data.user.id,
-                name: registerForm.name.trim(),
-                email: registerForm.email.trim(),
-                role: "User",
-              },
-              { onConflict: "id", ignoreDuplicates: true }
-            );
-          } catch { }
-
-          if (!data.session) {
-            setIsLoading(false);
-            toast.success("Pendaftaran berhasil!", {
-              description: "Silakan periksa email kamu untuk verifikasi atau masuk ke akun.",
-            });
-            switchMode("login");
-            return;
-          }
-
-          try {
-            localStorage.setItem("setorgmail_auth", "true");
-          } catch { }
-          toast.success("Pendaftaran berhasil!", {
-            description: "Akun kamu berhasil terdaftar.",
-          });
-          const targetUrl = await getPostLoginRedirect(data.user, data.session?.access_token);
-          if (targetUrl === "/admin") {
-            window.location.href = "/admin";
-            return;
-          }
-          if (onSuccess) {
-            onSuccess();
-          } else {
-            window.location.href = targetUrl;
-          }
-          return;
-        }
+      const { data, error } = await supabase.auth.setSession(result.session);
+      if (error || !data.user || !data.session) throw new Error(error?.message || "Sesi tidak dapat dibuka.");
+      if (registering) {
+        await supabase.from("profiles").upsert({
+          id: data.user.id, email: data.user.email, name: registerForm.name.trim(), role: "User",
+        }, { onConflict: "id", ignoreDuplicates: true });
       }
-    } catch (e) {
-      console.warn("Supabase auth register fallback active:", e);
-    }
-
-    if (isSupabaseConfigured) {
+      try { localStorage.setItem("setorgmail_auth", "true"); } catch {}
+      toast.success(registering ? "Pendaftaran berhasil!" : "Selamat datang kembali!");
+      const target = await getPostLoginRedirect(data.user, data.session.access_token);
+      if (target === "/admin" || !onSuccess) window.location.href = target;
+      else onSuccess();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Gagal menghubungi layanan autentikasi.");
+    } finally {
       setIsLoading(false);
-      toast.error("Pendaftaran Gagal", { description: "Tidak dapat menghubungi layanan autentikasi." });
-      return;
+      setChallengeAttempt(value => value + 1);
     }
-
-    // Fallback
-    window.setTimeout(() => {
-      setIsLoading(false);
-      try {
-        localStorage.setItem("setorgmail_auth", "true");
-      } catch { }
-      toast.success("Pendaftaran berhasil!", { description: "Akun kamu siap digunakan." });
-      if (onSuccess) {
-        onSuccess();
-      } else {
-        router.push("/");
-      }
-    }, 600);
   };
 
   const handleForgotPassword = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -624,7 +468,7 @@ export function AuthCard({
           </div>
 
           {mode === "login" ? (
-            <form key="login" onSubmit={handleLogin} className="animate-fade-in space-y-4">
+            <form key="login" onSubmit={handleEmailAuth} className="animate-fade-in space-y-4">
               <Input
                 label="Email"
                 type="email"
@@ -666,6 +510,7 @@ export function AuthCard({
                 onChange={(e) => setLoginForm((f) => ({ ...f, password: e.target.value }))}
               />
 
+              <TurnstileWidget key={challengeAttempt} action="login" />
               <Button
                 type="submit"
                 size="lg"
@@ -680,7 +525,7 @@ export function AuthCard({
           ) : (
             <form
               key="register"
-              onSubmit={handleRegister}
+              onSubmit={handleEmailAuth}
               className="animate-fade-in space-y-3.5"
             >
           <Input
@@ -746,6 +591,7 @@ export function AuthCard({
             )}
           </div>
 
+          <TurnstileWidget key={challengeAttempt} action="register" />
           <Button
             type="submit"
             size="lg"

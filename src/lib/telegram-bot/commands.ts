@@ -21,6 +21,7 @@ import {
   editBotMessage,
   getAdminChatId,
   type InlineKeyboardMarkup,
+  tgApi,
   isAdminChat,
   sendAdminMessage,
   sendBotMessage,
@@ -42,7 +43,7 @@ import {
   renderSingleWdCard,
 } from "./admin-actions";
 import { buildOnDemandAnomalyReport } from "./anomalies";
-import { answerFreeText, buildFaqText } from "./faq";
+import { answerFreeText, buildFaqText, buildHargaText } from "./faq";
 import {
   categoryLabel,
   depositIssueHint,
@@ -54,7 +55,7 @@ import {
   wibDayRange,
 } from "./format";
 import { findProfileByChatId, issueLinkCode, type LinkedTelegramProfile, unlinkChat } from "./link";
-import { SITE_BASE_URL } from "./public";
+import { SITE_BASE_URL, TELEGRAM_BOT_USERNAME } from "./public";
 import { clearChatSession, getChatSession, setChatSession } from "./sessions";
 import { loadSiteConfigForBot } from "./site-config";
 
@@ -86,6 +87,7 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
       `/saldo — saldo &amp; minimal penarikan`,
       `/riwayat — 5 setoran/penarikan terakhir`,
       `/lapor &lt;pesan&gt; — kirim laporan ke Admin`,
+      `/harga — harga setoran &amp; cara penarikan`,
       `/faq — tanya jawab &amp; rules`,
       `/unlink — putuskan akun website`
     );
@@ -176,6 +178,7 @@ function looksLikePastedPasswordOrSecret(rawText: string, inSetorEmailMode: bool
 function oneTapWebLoginMarkup(): InlineKeyboardMarkup {
   return {
     inline_keyboard: [
+      [{ text: "📋 Buka Menu Utama", web_app: { url: `${SITE_BASE_URL}/telegram/menu` } }],
       [
         {
           text: "🚀 Masuk Otomatis ke Website (1 Klik)",
@@ -906,7 +909,9 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
   }
 
   if (typeof msg.text !== "string") return;
-  const text = msg.text.trim();
+  const rawText = msg.text.trim();
+  const menuAction = /^\/start(?:@[a-z0-9_]+)? menu_(wd|riwayat|lapor|faq)$/i.exec(rawText)?.[1]?.toLowerCase();
+  const text = menuAction ? `/${menuAction}` : rawText;
   if (!text) return;
 
   const chatId = String(msg.chat.id);
@@ -971,28 +976,40 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         return;
       }
 
-      const issued = await issueLinkCode(chatId);
-      const adminMenuPart = admin ? `\n\n${buildMenuLines(false, true)}` : "";
+      const [issued, { config }] = await Promise.all([issueLinkCode(chatId), loadSiteConfigForBot()]);
+      const intro = [
+        "👋 <b>Selamat datang di Setor Gmail!</b>",
+        `Setoran yang diterima menambah saldo kamu: Fresh ${formatRupiah(config.price_per_gmail)} dan Bebas ${formatRupiah(config.price_bebas)} per akun. Saldo bisa ditarik ke DANA.`,
+        "Saldo dan riwayat tersinkron antara website dan bot. Kamu juga bisa mendaftar di website dengan email, tanpa Telegram.",
+        `Channel resmi kami hanya ${SITE_BASE_URL} dan @${TELEGRAM_BOT_USERNAME}. Gunakan keduanya untuk bertransaksi.`,
+        "Tekan 🚀 Masuk Otomatis ke Website untuk masuk dengan Telegram.",
+      ];
+      if (issued) intro.push(`Sudah punya akun email/Google? Buka ${SITE_BASE_URL}/profil dan masukkan kode <code>${escapeHtml(issued.code)}</code> pada Notifikasi Telegram (berlaku 10 menit).`);
+      if (admin) intro.push(buildMenuLines(false, true));
+      await sendBotMessageWithMarkup(chatId, intro.join("\n\n"), oneTapWebLoginMarkup());
+      return;
+    }
 
-      if (!issued) {
-        await sendBotMessageWithMarkup(
-          chatId,
-          `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-            `Tekan tombol <b>Masuk Otomatis ke Website</b> di bawah untuk langsung login &amp; terhubung tanpa kode.${adminMenuPart}`,
-          oneTapWebLoginMarkup()
-        );
-        return;
-      }
+    if (cmd === "/harga") {
+      const { config } = await loadSiteConfigForBot();
+      await sendBotMessage(chatId, buildHargaText(config));
+      return;
+    }
 
-      await sendBotMessageWithMarkup(
-        chatId,
-        `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-          `• <b>Masuk langsung dengan Telegram (Tanpa Kode):</b> tekan tombol <b>🚀 Masuk Otomatis ke Website</b> di bawah.\n` +
-          `• <b>Sudah punya akun Email/Google:</b> buka ${SITE_BASE_URL}/profil → kartu <b>Notifikasi Telegram</b> → masukkan kode:\n` +
-          `<code>${escapeHtml(issued.code)}</code> <i>(berlaku 10 menit)</i>\n\n` +
-          `/faq — lihat informasi harga &amp; cara pakai${adminMenuPart}`,
-        oneTapWebLoginMarkup()
-      );
+    if (cmd === "/setupmenu") {
+      if (!admin) return;
+      const commands = [
+        ["start", "Mulai bot dan buka menu utama"], ["setor", "Setor akun Gmail"],
+        ["saldo", "Cek saldo dan penarikan"], ["riwayat", "Riwayat setoran kamu"],
+        ["status", "Status setoran dan penarikan terakhir"], ["wd", "Tarik saldo ke DANA"],
+        ["harga", "Lihat harga dan cara penarikan"], ["lapor", "Lapor masalah"],
+        ["faq", "Harga dan cara pakai"], ["unlink", "Putuskan akun Telegram"],
+      ].map(([command, description]) => ({ command, description }));
+      const [list, menu] = await Promise.all([
+        tgApi("setMyCommands", { commands, scope: { type: "all_private_chats" } }),
+        tgApi("setChatMenuButton", { menu_button: { type: "web_app", text: "Menu Utama", web_app: { url: SITE_BASE_URL + "/telegram/menu" } } }),
+      ]);
+      await sendBotMessage(chatId, `Daftar perintah: ${list.ok ? "terpasang" : "gagal"}. Tombol menu: ${menu.ok ? "terpasang" : "gagal"}.`);
       return;
     }
 
@@ -1261,7 +1278,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
     }
 
     if (cmd === "/wd" || cmd === "/tarik") {
-      if (cmd === "/wd" && admin) {
+      if (cmd === "/wd" && admin && !menuAction) {
         const view = await buildAdminPendingWdInteractive();
         await sendBotMessageWithMarkup(chatId, view.html, view.markup);
         return;
