@@ -8,6 +8,7 @@ import { CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from 
 
 export interface ChartPoint {
   date: string;
+  previous?: Omit<ChartPoint, 'previous' | 'date'> | null;
   bucketKey?: string;
   fullDate?: string;
   amount: number;
@@ -91,6 +92,17 @@ const CustomTooltip = ({
         </span>
       </div>
 
+      {point.previous && (
+        <div className="border-t border-zinc-800 pt-1.5">
+          <p className="text-zinc-400">Garis putus-putus · {point.previous.fullDate}</p>
+          {(categoryMode === 'split' ? ['good', 'bebas'] : [categoryMode]).map((category) => {
+            const prev = point.previous!;
+            const count = category === 'good' ? prev.freshCount : category === 'bebas' ? prev.bebasCount : prev.count;
+            const amount = category === 'good' ? prev.freshAmount : category === 'bebas' ? prev.bebasAmount : prev.amount;
+            return <p key={category}>{category === 'good' ? 'Fresh · ' : category === 'bebas' ? 'Bebas · ' : ''}{count} akun · Rp {amount?.toLocaleString('id-ID')}</p>;
+          })}
+        </div>
+      )}
       {(freshCount > 0 || bebasCount > 0 || categoryMode === 'split') && (
         <div className="border-t border-zinc-800/80 pt-1.5 mt-1 space-y-1 text-[11px]">
           <div className="flex items-center justify-between gap-2">
@@ -137,6 +149,7 @@ export function LineChart9({
   isBalanceHidden = false,
   onToggleHideBalance,
   chartData,
+  periodComparison,
   totalAmount,
   selectedBucketKey,
   onSelectPoint,
@@ -151,6 +164,7 @@ export function LineChart9({
   isBalanceHidden?: boolean;
   onToggleHideBalance?: () => void;
   chartData?: ChartPoint[];
+  periodComparison?: { currentCount: number; previousCount: number; currentAmount: number; previousAmount: number; label: string } | null;
   totalAmount?: number;
   selectedBucketKey?: string | null;
   onSelectPoint?: (point: ChartPoint | null) => void;
@@ -281,6 +295,12 @@ export function LineChart9({
                 </button>
               )}
             </div>
+            {periodComparison && (
+              <p className="text-xs text-zinc-300">
+                Garis putus-putus = periode sebelumnya. Semua kategori · {periodComparison.currentCount} akun vs {periodComparison.previousCount} akun ({periodComparison.label})
+                {!isBalanceHidden && ` · Rp ${periodComparison.currentAmount.toLocaleString('id-ID')} vs Rp ${periodComparison.previousAmount.toLocaleString('id-ID')}`}
+              </p>
+            )}
             <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
               <MousePointerClick className="w-3.5 h-3.5 text-purple-400 shrink-0" />
               <span>Arahkan kursor untuk detail angka asli, atau klik titik tanggal untuk melihat daftar setoran hari itu.</span>
@@ -485,6 +505,13 @@ export function LineChart9({
                 cursor={{ strokeDasharray: '3 3', stroke: '#a1a1aa', strokeOpacity: 0.45 }}
               />
 
+              {periodComparison && (categoryMode === 'split' ? ['good', 'bebas'] : [categoryMode]).map((category) => {
+                const dataKey = category === 'good' ? (metricMode === 'count' ? 'freshCount' : 'freshAmount')
+                  : category === 'bebas' ? (metricMode === 'count' ? 'bebasCount' : 'bebasAmount') : metricMode;
+                return <Line key={category} type="monotone" dataKey={`previous.${dataKey}`}
+                  stroke={category === 'good' ? '#34d399' : category === 'bebas' ? '#38bdf8' : lineColor}
+                  strokeDasharray="5 4" strokeOpacity={0.7} dot={false} activeDot={false} isAnimationActive={false} />;
+              })}
               {categoryMode === 'split' ? (
                 <>
                   <Line

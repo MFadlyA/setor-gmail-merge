@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { downloadDepositQueue } from "@/lib/csv-export";
 import { toast } from "sonner";
 import {
   Mail,
@@ -533,6 +534,10 @@ export default function DepositsPage() {
             ))}
           </div>
 
+          <button type="button" disabled={isLoadingDeposits || !sortedDeposits.length} onClick={() => downloadDepositQueue(sortedDeposits)}
+            className="rounded-xl border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-40">
+            Ekspor CSV ({sortedDeposits.length})
+          </button>
           <button
             type="button"
             onClick={() => setShowCredentialCols((prev) => !prev)}

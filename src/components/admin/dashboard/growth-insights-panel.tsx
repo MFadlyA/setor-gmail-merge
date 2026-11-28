@@ -21,13 +21,12 @@ export interface GrowthInsights {
 
 function Delta({ current, previous }: { current: number; previous: number }) {
   const diff = current - previous;
-  const pct = previous > 0 ? Math.round((diff / previous) * 100) : current > 0 ? 100 : 0;
+  const pct = previous > 0 ? Math.round((diff / previous) * 100) : null;
   const tone = diff > 0 ? "text-emerald-400" : diff < 0 ? "text-rose-400" : "text-zinc-400";
   return (
     <span className={`text-[10px] font-mono font-bold ${tone}`}>
       {diff > 0 ? "▲" : diff < 0 ? "▼" : "•"} {diff > 0 ? "+" : ""}
-      {diff} ({pct > 0 ? "+" : ""}
-      {pct}%)
+      {diff}{pct !== null && ` (${pct > 0 ? "+" : ""}${pct}%)`}
     </span>
   );
 }
@@ -71,6 +70,7 @@ export function GrowthInsightsPanel({
               <Delta current={insights.newUsersLast7d} previous={insights.newUsersPrev7d} />
             </span>
           </div>
+          <p className="text-[10px] text-zinc-500">vs 7 hari sebelumnya ({insights.newUsersPrev7d})</p>
         </div>
 
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 space-y-2 text-xs">

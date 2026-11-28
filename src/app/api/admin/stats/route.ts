@@ -1,3 +1,4 @@
+import { buildDepositChart } from "@/lib/admin-deposit-chart";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, fetchAllRows, readServerEnv } from "@/lib/supabase/admin";
 import { getAdminEmails } from "@/lib/auth-helpers";
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
       { data: wallets, error: wErr },
       { data: transactions },
       { data: withdrawals },
-      { data: deposits },
+      { data: deposits, error: depositsError },
       { data: categories },
       { data: siteConfigRow },
     ] = await Promise.all([
@@ -109,6 +110,7 @@ export async function GET(req: NextRequest) {
       // keep defaults
     }
 
+    if (depositsError) throw depositsError;
     if (pErr) throw pErr;
     if (wErr) throw wErr;
 
@@ -153,7 +155,7 @@ export async function GET(req: NextRequest) {
     const allTransactionsRaw = transactions || [];
 
     const filteredDeposits = cutoffDate
-      ? allDepositsRaw.filter((d) => new Date(d.created_at) >= cutoffDate)
+      ? allDepositsRaw.filter((d) => new Date(d.created_at) >= cutoffDate && new Date(d.created_at) <= now)
       : allDepositsRaw;
 
     const filteredWithdrawals = cutoffDate
@@ -266,144 +268,8 @@ export async function GET(req: NextRequest) {
     });
 
     // Build REAL-TIME chart series from actual DB deposits (with Fresh vs Bebas breakdown & exact bucket keys)
-    const MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-    const toYmd = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-    let chartSeries: Array<{
-      date: string;
-      bucketKey: string;
-      fullDate: string;
-      amount: number;
-      count: number;
-      freshAmount: number;
-      freshCount: number;
-      bebasAmount: number;
-      bebasCount: number;
-    }> = [];
-    const chartTotalAmount = filteredDeposits.reduce(
-      (acc, d) => acc + (Number(d.amount) || 0),
-      0
-    );
-
-    if (timeframe === "1D") {
-      const hourLabels = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "23:59"];
-      const hourRanges = [
-        "00:00 – 03:59",
-        "04:00 – 07:59",
-        "08:00 – 11:59",
-        "12:00 – 15:59",
-        "16:00 – 19:59",
-        "20:00 – 23:59",
-        "23:59",
-      ];
-      const buckets = hourLabels.map((label, idx) => ({
-        date: label,
-        bucketKey: `hour-${idx}`,
-        fullDate: `24 Jam Terakhir (${hourRanges[idx]})`,
-        amount: 0,
-        count: 0,
-        freshAmount: 0,
-        freshCount: 0,
-        bebasAmount: 0,
-        bebasCount: 0,
-      }));
-      filteredDeposits.forEach((d) => {
-        const hr = new Date(d.created_at).getHours();
-        const idx = Math.min(6, Math.floor(hr / 4));
-        const amt = Number(d.amount) || 0;
-        const isBebas = (d.category_id || "good") === "bebas";
-        buckets[idx].amount += amt;
-        buckets[idx].count += 1;
-        if (isBebas) {
-          buckets[idx].bebasAmount += amt;
-          buckets[idx].bebasCount += 1;
-        } else {
-          buckets[idx].freshAmount += amt;
-          buckets[idx].freshCount += 1;
-        }
-      });
-      chartSeries = buckets;
-    } else {
-      const dayMap = new Map<
-        string,
-        {
-          amount: number;
-          count: number;
-          freshAmount: number;
-          freshCount: number;
-          bebasAmount: number;
-          bebasCount: number;
-        }
-      >();
-      filteredDeposits.forEach((d) => {
-        const key = toYmd(new Date(d.created_at));
-        const cur = dayMap.get(key) || {
-          amount: 0,
-          count: 0,
-          freshAmount: 0,
-          freshCount: 0,
-          bebasAmount: 0,
-          bebasCount: 0,
-        };
-        const amt = Number(d.amount) || 0;
-        const isBebas = (d.category_id || "good") === "bebas";
-        cur.amount += amt;
-        cur.count += 1;
-        if (isBebas) {
-          cur.bebasAmount += amt;
-          cur.bebasCount += 1;
-        } else {
-          cur.freshAmount += amt;
-          cur.freshCount += 1;
-        }
-        dayMap.set(key, cur);
-      });
-
-      let numDays = 7;
-      if (timeframe === "3D") numDays = 3;
-      else if (timeframe === "7D") numDays = 7;
-      else if (timeframe === "14D") numDays = 14;
-      else if (timeframe === "30D") numDays = 30;
-      else {
-        // ALL: span from earliest deposit up to today (clamped between 7 and 60 days)
-        if (filteredDeposits.length > 0) {
-          const earliest = filteredDeposits.reduce((min, d) => {
-            const t = new Date(d.created_at).getTime();
-            return t < min ? t : min;
-          }, now.getTime());
-          const diffDays = Math.ceil((now.getTime() - earliest) / (24 * 60 * 60 * 1000)) + 1;
-          numDays = Math.max(7, Math.min(60, diffDays));
-        } else {
-          numDays = 7;
-        }
-      }
-
-      for (let i = numDays - 1; i >= 0; i--) {
-        const d = new Date(now);
-        d.setDate(d.getDate() - i);
-        const key = toYmd(d);
-        const entry = dayMap.get(key) || {
-          amount: 0,
-          count: 0,
-          freshAmount: 0,
-          freshCount: 0,
-          bebasAmount: 0,
-          bebasCount: 0,
-        };
-        chartSeries.push({
-          date: `${d.getDate()} ${MONTHS_ID[d.getMonth()]}`,
-          bucketKey: key,
-          fullDate: `${d.getDate()} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`,
-          amount: entry.amount,
-          count: entry.count,
-          freshAmount: entry.freshAmount,
-          freshCount: entry.freshCount,
-          bebasAmount: entry.bebasAmount,
-          bebasCount: entry.bebasCount,
-        });
-      }
-    }
+    const chart = buildDepositChart(allDepositsRaw, now.getTime(), cutoffDate?.getTime(), timeframe === "1D");
+    const chartTotalAmount = filteredDeposits.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
 
     // P3: Perbandingan periode ini vs periode sebelumnya (durasi sama)
     let periodComparison: {
@@ -539,8 +405,8 @@ export async function GET(req: NextRequest) {
         note: cleanedNote || "-",
         checked_at: d.checked_at || null,
         created_at: d.created_at,
-        ymd: toYmd(createdDate),
-        hourBucket: `hour-${Math.min(6, Math.floor(createdDate.getHours() / 4))}`,
+        ymd: chart.wibDate(createdDate.getTime()),
+        hourBucket: chart.hourBucket(createdDate.getTime()),
       };
     });
 
@@ -606,7 +472,7 @@ export async function GET(req: NextRequest) {
         defaultPassword,
         chartTotalAmount,
       },
-      chartSeries,
+      chartSeries: chart.series,
       periodComparison,
       insights,
       systemHealth: {

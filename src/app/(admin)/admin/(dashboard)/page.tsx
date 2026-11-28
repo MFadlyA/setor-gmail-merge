@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import { downloadDepositQueue } from "@/lib/csv-export";
 import { toast } from "sonner";
 import {
   Users,
@@ -48,6 +49,7 @@ import {
 import { adminFetch } from "@/lib/api-client";
 import { Button } from "@/components/admin/ui/button";
 import { LineChart9, type ChartPoint } from "@/components/admin/ui/demo";
+import { GrowthInsightsPanel } from "@/components/admin/dashboard/growth-insights-panel";
 import { UsersTab } from "@/components/admin/dashboard/users-tab";
 import {
   isAcceptedDepositStatus,
@@ -624,6 +626,7 @@ export default function DashboardOverviewPage() {
         hargaGmail={stats.gmailPrice || 1500}
         isBalanceHidden={isBalanceHidden}
         onToggleHideBalance={toggleHideBalance}
+        periodComparison={data?.timeframe === timeframe.toUpperCase() ? data.periodComparison : null}
         chartData={data?.chartSeries}
         totalAmount={stats.chartTotalAmount}
         selectedBucketKey={
@@ -633,6 +636,15 @@ export default function DashboardOverviewPage() {
         }
         onSelectPoint={(pt) => setSelectedChartPoint(pt)}
       />
+
+      <GrowthInsightsPanel insights={data?.insights} isBalanceHidden={isBalanceHidden} onSelectUser={(email) => {
+        setDepositSearch(email);
+        setDepositDateFrom("");
+        setDepositDateTo("");
+        setDepositCategoryFilter("all");
+        handleTimeframeChange("All");
+        jumpToDepositsFilter("all");
+      }} />
 
       {/* Daftar Setoran dari Titik Tanggal Grafik yang Diklik */}
       {selectedChartPoint && (
@@ -1484,6 +1496,10 @@ export default function DashboardOverviewPage() {
                       </select>
                     </div>
 
+                    <button type="button" disabled={isLoading || !filteredDepositsList.length} onClick={() => downloadDepositQueue(filteredDepositsList)}
+                      className="rounded-xl border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-40">
+                      Ekspor CSV ({filteredDepositsList.length})
+                    </button>
                     {/* Toggle Kolom Kredensial */}
                     <button
                       type="button"
