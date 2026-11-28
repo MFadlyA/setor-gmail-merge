@@ -83,3 +83,21 @@ Proyek ini telah melalui audit dan hardening keamanan komprehensif:
    ```bash
    npm run dev
    ```
+
+---
+
+## 🧪 Staging Environment & Monitoring
+
+Proyek ini memiliki konfigurasi Cloudflare Worker terpisah untuk **Staging** (`setor-gmail-merge-staging` di `wrangler.jsonc`) tanpa menyentuh konfigurasi Worker production (`setor-gmail-merge`):
+
+- **URL Staging:** `https://setor-gmail-merge-staging.komangabiw.workers.dev`
+- **Mode:** `DANA_ENV=sandbox`, cron trigger dinonaktifkan (`triggers.crons: []`) agar tidak menggandakan rekonsiliasi production.
+- **Perintah Deploy Staging:**
+  ```bash
+  npm run deploy:staging
+  ```
+- **Setup Variables & Secrets Staging (Cloudflare Dashboard → `setor-gmail-merge-staging` → Settings → Variables and Secrets):**
+  Salin kredensial Supabase, `ADMIN_EMAILS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, dan kredensial `DANA_*` **sandbox** ke Worker staging, serta daftarkan URL callback staging di Supabase Auth Redirect URLs & Google OAuth Authorized Redirect URIs.
+- **Error Monitoring (Sentry & Telegram 5xx Fallback):**
+  - Tambahkan `SENTRY_DSN` (dan opsional `NEXT_PUBLIC_SENTRY_DSN`) pada Worker Secrets/Vars untuk mengaktifkan pelacakan error ke Sentry (jika belum diisi, integrasi Sentry otomatis nonaktif tanpa error).
+  - Setiap respons `>= 500` pada endpoint `/api/*` atau uncaught Worker exception juga mengirim alert kritis ke Telegram (`TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID`).

@@ -10,6 +10,8 @@ import {
   AlertCircle,
   CheckCircle2,
   ShieldCheck,
+  Zap,
+  Clock,
 } from "lucide-react";
 import { Modal, ModalCloseButton } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,7 @@ import {
 import { useUserProfile } from "@/context/user-profile-context";
 
 const PHONE_MAX_LENGTH = 13;
+const AUTO_DISBURSE_LIMIT = 10_000;
 
 interface TarikSaldoModalProps {
   open: boolean;
@@ -98,7 +101,9 @@ export function TarikSaldoModal({
     return siteConfig?.tax_dana_active === false ? 0 : (siteConfig?.tax_dana ?? 0);
   }, [siteConfig]);
 
-  const netAmount = Math.max(withdrawAmount - taxFee, 0);
+  const effectiveTaxFee = verifiedInquiry?.taxFee ?? taxFee;
+  const netAmount = verifiedInquiry?.netAmount ?? Math.max(withdrawAmount - effectiveTaxFee, 0);
+  const isInstantDisburse = withdrawAmount === 0 || withdrawAmount <= AUTO_DISBURSE_LIMIT;
   const reached = balance >= effectiveMinimum && balance > 0;
   const remaining = Math.max(effectiveMinimum - balance, 0);
 
@@ -249,7 +254,7 @@ export function TarikSaldoModal({
 
         const res = await insertWithdrawalRequest(user.id, {
           amount: withdrawAmount,
-          taxFee,
+          taxFee: effectiveTaxFee,
           netAmount,
           method: selectedMethod,
           accountNumber: currentNumber,
@@ -514,6 +519,44 @@ export function TarikSaldoModal({
             </div>
           </div>
         )}
+
+        {/* Rincian Penarikan */}
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <span className="font-extrabold text-white">Rincian Penarikan</span>
+            {isInstantDisburse ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                <Zap className="size-3 shrink-0" />
+                Langsung cair
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                <Clock className="size-3 shrink-0" />
+                Menunggu persetujuan admin
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Metode Penarikan</span>
+            <span className="font-bold text-sky-400">DANA</span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Jumlah Penarikan</span>
+            <span className="font-semibold text-white">{formatIDR(withdrawAmount)}</span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Biaya Admin</span>
+            <span className="font-semibold text-zinc-200">
+              {effectiveTaxFee > 0 ? `-${formatIDR(effectiveTaxFee)}` : "Rp0"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between border-t border-white/10 pt-2">
+            <span className="font-bold text-white">Estimasi Diterima</span>
+            <span className="font-extrabold text-emerald-400 text-sm">
+              {formatIDR(netAmount)}
+            </span>
+          </div>
+        </div>
 
         {/* Footer Buttons */}
         <div className="flex items-center justify-end gap-2.5 pt-2">

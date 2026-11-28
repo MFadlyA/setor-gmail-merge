@@ -9,11 +9,13 @@
     "lint": "eslint",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy:staging": "opennextjs-cloudflare build && wrangler deploy --env staging",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.20.18",
+    "@sentry/nextjs": "^11.20.0",
     "@supabase/supabase-js": "^2.117.2",
     "@types/gsap": "^1.20.2",
     "class-variance-authority": "^0.7.1",

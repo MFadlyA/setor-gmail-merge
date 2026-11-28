@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { readServerEnv } from "@/lib/supabase/admin";
+import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { reportServerError5xx } from "@/lib/security/error-reporter";
 import { runDanaReconciliation } from "@/lib/dana/reconcile";
 
 export const dynamic = "force-dynamic";
@@ -90,12 +91,49 @@ async function handleCron(req: NextRequest) {
       });
     }
 
-    return NextResponse.json(summary, {
-      status: summary.success ? 200 : 200,
-    });
+    // Prune `dana_webhook_logs` older than 90 days after reconcile succeeds (B7)
+    let prunedWebhookLogsCount: number | null = null;
+    if (summary.success) {
+      try {
+        const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+        const { count, error: pruneErr } = await supabaseAdmin
+          .from("dana_webhook_logs")
+          .delete({ count: "exact" })
+          .lt("received_at", cutoffIso);
+
+        if (pruneErr) {
+          if (!/does not exist|relation/i.test(pruneErr.message || "")) {
+            console.warn("[DANA_CRON_PRUNE_WEBHOOK_LOGS_ERROR]", pruneErr.message);
+          }
+        } else {
+          prunedWebhookLogsCount = count ?? 0;
+          console.log(
+            `[DANA_CRON] Pruned ${prunedWebhookLogsCount} dana_webhook_logs rows older than 90 days.`
+          );
+        }
+      } catch (pruneEx) {
+        console.warn(
+          "[DANA_CRON_PRUNE_WEBHOOK_LOGS_EXCEPTION]",
+          pruneEx instanceof Error ? pruneEx.message : String(pruneEx)
+        );
+      }
+    }
+
+    return NextResponse.json(
+      {
+        ...summary,
+        prunedWebhookLogsCount,
+      },
+      { status: 200 }
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cron reconciliation failed";
     console.error("[DANA_CRON_RECONCILE_ERROR]", msg);
+    await reportServerError5xx({
+      route: "/api/cron/dana-reconcile",
+      error: err,
+      ip: "cron",
+    });
     return NextResponse.json({ success: false, error: msg }, { status: 500 });
   }
 }

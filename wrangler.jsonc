@@ -28,5 +28,33 @@
   },
   "observability": {
     "enabled": true
+  },
+  "env": {
+    "staging": {
+      "name": "setor-gmail-merge-staging",
+      "triggers": {
+        "crons": []
+      },
+      "assets": {
+        "directory": ".open-next/assets",
+        "binding": "ASSETS"
+      },
+      "services": [
+        {
+          "binding": "WORKER_SELF_REFERENCE",
+          "service": "setor-gmail-merge-staging"
+        }
+      ],
+      "images": {
+        "binding": "IMAGES"
+      },
+      "observability": {
+        "enabled": true
+      },
+      "vars": {
+        "DANA_ENV": "sandbox",
+        "DANA_ORIGIN": "https://setor-gmail-merge-staging.komangabiw.workers.dev"
+      }
+    }
   }
 }

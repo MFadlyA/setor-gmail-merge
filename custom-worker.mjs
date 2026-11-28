@@ -1,3 +1,4 @@
+import { withSentry } from "@sentry/nextjs/cloudflare";
 import handler from "./.open-next/worker.js";
 
 export {
@@ -24,8 +25,58 @@ async function signCronPayload(secret, message) {
     .join("");
 }
 
+async function notifyWorker5xxTelegram(env, label, detail) {
+  const token = env?.TELEGRAM_BOT_TOKEN;
+  const chatId = env?.TELEGRAM_CHAT_ID || "-1003715736899";
+  if (!token || !chatId) return;
+  try {
+    const safeDetail = String(detail || "Unknown 5xx error").slice(0, 600);
+    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: `🚨 CRITICAL 5XX WORKER ALERT\nRoute: ${label}\nDetail: ${safeDetail}`,
+      }),
+    });
+  } catch (err) {
+    console.error("[WORKER_5XX_TELEGRAM_ERR]", err);
+  }
+}
+
 const workerEntrypoint = {
-  fetch: handler.fetch,
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    try {
+      const response = await handler.fetch(request, env, ctx);
+      if (response.status >= 500 && url.pathname.startsWith("/api/")) {
+        const alertPromise = notifyWorker5xxTelegram(
+          env,
+          `${request.method} ${url.pathname} (HTTP ${response.status})`,
+          `API returned status ${response.status}`
+        );
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(alertPromise);
+        } else {
+          await alertPromise;
+        }
+      }
+      return response;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const alertPromise = notifyWorker5xxTelegram(
+        env,
+        `${request.method} ${url.pathname} (Uncaught)`,
+        msg
+      );
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(alertPromise);
+      } else {
+        await alertPromise;
+      }
+      throw err;
+    }
+  },
 
   /**
    * Cloudflare Cron Trigger (every 5 minutes)
@@ -79,4 +130,13 @@ const workerEntrypoint = {
   },
 };
 
-export default workerEntrypoint;
+export default withSentry(
+  (env) => ({
+    dsn: env?.SENTRY_DSN || undefined,
+    enabled: Boolean(env?.SENTRY_DSN),
+    environment: env?.DANA_ENV === "production" ? "production" : "sandbox",
+    tracesSampleRate: 0.1,
+    sendDefaultPii: false,
+  }),
+  workerEntrypoint
+);

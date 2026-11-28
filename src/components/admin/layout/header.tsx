@@ -8,6 +8,7 @@ import {
   LogOut,
   ShieldCheck,
   Settings,
+  ScrollText,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 
@@ -180,7 +181,21 @@ export function Header() {
               </span>
             </div>
 
-            {/* 4. (Logo) CMS */}
+            {/* 4. (Logo) Audit Log */}
+            <Link
+              href="/admin/audit-logs"
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-semibold transition-all shrink-0 ${
+                pathname === "/admin/audit-logs"
+                  ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shadow-xs font-bold"
+                  : "bg-zinc-900/60 border border-zinc-800/80 text-zinc-300 hover:text-emerald-300 hover:border-zinc-700 hover:bg-zinc-800/40"
+              }`}
+              title="Audit Logs"
+            >
+              <ScrollText className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Audit Log</span>
+            </Link>
+
+            {/* 5. (Logo) CMS */}
             <Link
               href="/admin/cms"
               className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-semibold transition-all shrink-0 ${

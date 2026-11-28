@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS public.wallets (
 CREATE TABLE IF NOT EXISTS public.setor_categories (
   id character varying NOT NULL,
   label character varying NOT NULL,
-  price integer NOT NULL DEFAULT 4500,
+  price integer NOT NULL,
   description text,
   badge character varying,
   is_active boolean NOT NULL DEFAULT true,
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.deposits (
   password text,
   category_id character varying NOT NULL DEFAULT 'good'::character varying,
   status character varying NOT NULL DEFAULT 'pending'::character varying CHECK (status::text = ANY (ARRAY['pending'::character varying, 'dicek'::character varying, 'diterima'::character varying, 'ditolak'::character varying]::text[])),
-  amount integer NOT NULL DEFAULT 1500,
+  amount integer NOT NULL,
   note text,
   checked_at timestamp with time zone,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -205,6 +205,7 @@ CREATE TABLE IF NOT EXISTS public.bonus_history (
 -- 13. INDEXING UNTUK KECEPATAN QUERY
 -- ==============================================================================
 CREATE INDEX IF NOT EXISTS idx_deposits_user_created ON public.deposits(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deposits_status_created ON public.deposits(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_deposits_normalized_gmail ON public.deposits(normalized_gmail);
 CREATE INDEX IF NOT EXISTS idx_withdrawals_user_created ON public.withdrawals(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_user_created ON public.transactions(user_id, created_at DESC);
