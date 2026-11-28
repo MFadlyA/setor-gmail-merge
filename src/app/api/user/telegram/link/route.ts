@@ -7,6 +7,7 @@ import { sanitizeErrorMessage } from "@/lib/security";
 import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
 import { escapeHtml } from "@/lib/telegram-bot/format";
 import { consumeLinkCode } from "@/lib/telegram-bot/link";
+import { TELEGRAM_BOT_USERNAME } from "@/lib/telegram-bot/public";
 
 export const dynamic = "force-dynamic";
 
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error:
-            "Kode tidak valid atau sudah kedaluwarsa. Ketik /start di @WinterSetorGmailBot untuk kode baru.",
+            `Kode tidak valid atau sudah kedaluwarsa. Ketik /start di @${TELEGRAM_BOT_USERNAME} untuk kode baru.`,
         },
         { status: 400 }
       );

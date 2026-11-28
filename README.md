@@ -106,7 +106,7 @@ Proyek ini memiliki konfigurasi Cloudflare Worker terpisah untuk **Staging** (`s
 
 ## 🤖 Bot Telegram & Login Telegram (Tahap 1–5)
 
-Bot `@WinterSetorGmailBot` melayani user & admin dalam satu bot (sekaligus bot alert sistem):
+Bot `@WinterSetorGmail_bot` melayani user & admin dalam satu bot (sekaligus bot alert sistem):
 
 - **Login dengan Telegram di Web (`/login`):** Tombol *Lanjutkan dengan Telegram* berdampingan dengan Google (`GET/POST /api/auth/telegram`, verifikasi HMAC-SHA256 + `auth_date` ≤ 24 jam, otomatis mengisi `profiles.telegram_chat_id`). Wajib daftarkan domain di BotFather: `/setdomain` → `www.setorgmail.com`.
 - **Perintah User:** `/start`, `/setor` (validasi Gmail + buka Mini App `/telegram/setor` ber-`initData` untuk password & 2FA; pesan berisi password di chat otomatis dihapus), `/wd` (tarik ke DANA dengan inquiry + konfirmasi 2 ketukan), `/status`, `/saldo`, `/riwayat`, `/lapor <pesan>`, `/faq`, `/unlink`.

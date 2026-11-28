@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Script from "next/script";
+import { TELEGRAM_BOT_USERNAME } from "@/lib/telegram-bot/public";
 import {
   ShieldCheck,
   Plus,
@@ -142,7 +143,7 @@ function MiniAppSetorForm() {
     const activeInitData = window.Telegram?.WebApp?.initData || initData;
     if (!activeInitData) {
       setErrorMsg(
-        "Halaman ini wajib dibuka langsung melalui tombol Mini App di dalam bot @WinterSetorGmailBot."
+        `Halaman ini wajib dibuka langsung melalui tombol Mini App di dalam bot @${TELEGRAM_BOT_USERNAME}.`
       );
       return;
     }
