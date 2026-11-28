@@ -136,25 +136,39 @@ export function getDepositStatusAdminMeta(status?: string | null): {
       dotClass: "bg-rose-400",
     };
   }
-  if (s === "need_2fa") {
+  if (s === "wrong_password" || s === "invalid_password" || s === "bad_password" || s === "password_salah" || s === "auth_failed") {
+    return {
+      label: "Password Salah",
+      badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+      dotClass: "bg-rose-400",
+    };
+  }
+  if (s === "need_2fa" || s === "2fa_required" || s === "totp_invalid") {
     return {
       label: "Butuh 2FA",
       badgeClass: "bg-amber-500/10 text-amber-400 border-amber-500/25",
       dotClass: "bg-amber-400",
     };
   }
-  if (s === "need_phone_verify") {
+  if (s === "need_phone_verify" || s === "phone_verify" || s === "verify_phone") {
     return {
-      label: "Butuh Verifikasi HP",
-      badgeClass: "bg-amber-500/10 text-amber-400 border-amber-500/25",
-      dotClass: "bg-amber-400",
+      label: "Perlu Verif HP",
+      badgeClass: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+      dotClass: "bg-orange-400",
     };
   }
-  if (s === "captcha_checkpoint") {
+  if (s === "captcha_checkpoint" || s === "captcha") {
     return {
       label: "Terkena Captcha",
       badgeClass: "bg-amber-500/10 text-amber-400 border-amber-500/25",
       dotClass: "bg-amber-400",
+    };
+  }
+  if (s === "imap_disabled" || s === "imap_dead" || s === "imap_error" || s === "account_disabled" || s === "disabled") {
+    return {
+      label: "IMAP Mati / Nonaktif",
+      badgeClass: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+      dotClass: "bg-purple-400",
     };
   }
   if (s === "unknown") {

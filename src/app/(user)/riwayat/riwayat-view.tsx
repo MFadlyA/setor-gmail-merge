@@ -183,15 +183,47 @@ function DepositRow({ record, index }: { record: DepositRecord; index: number })
 /* View                                                                */
 /* ------------------------------------------------------------------ */
 
+type RiwayatStatusFilter = "semua" | "diterima" | "dicek" | "bermasalah" | "ditolak";
+
+const STATUS_FILTER_LABELS: Record<RiwayatStatusFilter, string> = {
+  semua: "Semua Status",
+  diterima: "Diterima",
+  dicek: "Di Cek",
+  bermasalah: "Butuh Tindakan",
+  ditolak: "Ditolak",
+};
+
 export function RiwayatView() {
   const { deposits, isDepositsLoading } = useUserProfile();
   const [range, setRange] = React.useState<TimeRange>("all");
+  const [statusFilter, setStatusFilter] = React.useState<RiwayatStatusFilter>("semua");
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("status")?.toLowerCase().trim();
+    if (
+      raw === "semua" ||
+      raw === "diterima" ||
+      raw === "dicek" ||
+      raw === "bermasalah" ||
+      raw === "ditolak"
+    ) {
+      setStatusFilter(raw);
+    }
+  }, []);
 
   const filtered = React.useMemo(() => {
     return deposits
-      .filter((d) => withinRange(d.createdAt, range))
+      .filter((d) => {
+        if (!withinRange(d.createdAt, range)) return false;
+        if (statusFilter === "diterima") return isAcceptedDepositStatus(d.status);
+        if (statusFilter === "dicek") return isPendingDepositStatus(d.status);
+        if (statusFilter === "bermasalah") return isIssueDepositStatus(d.status);
+        if (statusFilter === "ditolak") return isRejectedDepositStatus(d.status);
+        return true;
+      })
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-  }, [deposits, range]);
+  }, [deposits, range, statusFilter]);
 
   const counts = React.useMemo(() => {
     const base: Record<string, number> = {
@@ -221,30 +253,35 @@ export function RiwayatView() {
   const riwayatStatusItems: StatusCardItem[] = React.useMemo(
     () => [
       {
+        id: "semua",
         title: "Total Setoran",
         value: counts.semua,
         bg: "bg-zinc-950",
         svgType: "circles",
       },
       {
+        id: "diterima",
         title: "Diterima",
         value: counts.diterima,
         bg: "bg-emerald-600",
         svgType: "blur2",
       },
       {
+        id: "dicek",
         title: "Di Cek",
         value: counts.dicek,
         bg: "bg-sky-600",
         svgType: "blur4",
       },
       {
+        id: "bermasalah",
         title: "Butuh Tindakan",
         value: counts.bermasalah,
         bg: "bg-amber-600",
         svgType: "blur4",
       },
       {
+        id: "ditolak",
         title: "Ditolak",
         value: counts.ditolak,
         bg: "bg-rose-600",
@@ -253,6 +290,11 @@ export function RiwayatView() {
     ],
     [counts],
   );
+
+  const handleStatusCardSelect = (id: string) => {
+    const nextId = id as RiwayatStatusFilter;
+    setStatusFilter((prev) => (prev === nextId && nextId !== "semua" ? "semua" : nextId));
+  };
 
   return (
     <PageShell>
@@ -291,7 +333,12 @@ export function RiwayatView() {
               })}
             </div>
 
-            <StatusSummaryGrid items={riwayatStatusItems} isLoading={isDepositsLoading} />
+            <StatusSummaryGrid
+              items={riwayatStatusItems}
+              isLoading={isDepositsLoading}
+              activeId={statusFilter}
+              onSelect={handleStatusCardSelect}
+            />
           </Reveal>
 
           {/* List */}
@@ -320,8 +367,19 @@ export function RiwayatView() {
               </Card>
             ) : filtered.length > 0 ? (
               <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
-                <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
-                  <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+                  <div className="flex items-center gap-2">
+                    <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
+                    {statusFilter !== "semua" && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusFilter("semua")}
+                        className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                      >
+                        {STATUS_FILTER_LABELS[statusFilter]} ×
+                      </button>
+                    )}
+                  </div>
                   <span className="text-[0.72rem] text-zinc-400">
                     {filtered.length} data · {range === "today" ? "Hari ini" : range === "7d" ? "7 Hari" : range === "30d" ? "30 Hari" : "Semua"}
                   </span>
@@ -336,14 +394,29 @@ export function RiwayatView() {
               <EmptyState
                 icon={<Mail className="size-6 text-sky-400" aria-hidden="true" />}
                 title="Tidak ada setoran"
-                description="Belum ada setoran pada periode ini."
+                description={
+                  statusFilter !== "semua"
+                    ? `Tidak ada setoran dengan status "${STATUS_FILTER_LABELS[statusFilter]}" pada periode ini.`
+                    : "Belum ada setoran pada periode ini."
+                }
                 action={
-                  <Link
-                    href="/setor"
-                    className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500 transition-all active:scale-95"
-                  >
-                    Setor Sekarang
-                  </Link>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {statusFilter !== "semua" && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusFilter("semua")}
+                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
+                      >
+                        Tampilkan Semua Status
+                      </button>
+                    )}
+                    <Link
+                      href="/setor"
+                      className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500 transition-all active:scale-95"
+                    >
+                      Setor Sekarang
+                    </Link>
+                  </div>
                 }
               />
             )}

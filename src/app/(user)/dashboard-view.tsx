@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   Wallet,
@@ -71,6 +72,7 @@ const quickMenuThemes: Record<
 };
 
 export function DashboardView() {
+  const router = useRouter();
   const [rulesOpen, setRulesOpen] = React.useState(false);
   const [tarikModalOpen, setTarikModalOpen] = React.useState(false);
   const [depositSuccessPopup, setDepositSuccessPopup] = React.useState<{
@@ -149,30 +151,35 @@ export function DashboardView() {
   const dashboardStatusItems: StatusCardItem[] = React.useMemo(
     () => [
       {
+        id: "semua",
         title: "Total Setoran",
         value: userStats.total,
         bg: "bg-zinc-950",
         svgType: "circles",
       },
       {
+        id: "diterima",
         title: "Diterima",
         value: userStats.diterima,
         bg: "bg-emerald-600",
         svgType: "blur2",
       },
       {
+        id: "dicek",
         title: "Di Cek",
         value: userStats.pending,
         bg: "bg-sky-600",
         svgType: "blur4",
       },
       {
+        id: "bermasalah",
         title: "Butuh Tindakan",
         value: userStats.bermasalah ?? 0,
         bg: "bg-amber-600",
         svgType: "blur4",
       },
       {
+        id: "ditolak",
         title: "Ditolak",
         value: userStats.ditolak,
         bg: "bg-rose-600",
@@ -332,7 +339,11 @@ export function DashboardView() {
               title="Ringkasan Status"
               icon={<ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />}
             />
-            <StatusSummaryGrid items={dashboardStatusItems} isLoading={isStatsLoading} />
+            <StatusSummaryGrid
+              items={dashboardStatusItems}
+              isLoading={isStatsLoading}
+              onSelect={(id) => router.push(`/riwayat?status=${encodeURIComponent(id)}`)}
+            />
           </Reveal>
 
           {/* Quick menu grid */}

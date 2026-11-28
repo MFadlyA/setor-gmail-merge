@@ -265,12 +265,22 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    // Build REAL-TIME chart series from actual DB deposits
+    // Build REAL-TIME chart series from actual DB deposits (with Fresh vs Bebas breakdown & exact bucket keys)
     const MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
     const toYmd = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-    let chartSeries: Array<{ date: string; amount: number; count: number }> = [];
+    let chartSeries: Array<{
+      date: string;
+      bucketKey: string;
+      fullDate: string;
+      amount: number;
+      count: number;
+      freshAmount: number;
+      freshCount: number;
+      bebasAmount: number;
+      bebasCount: number;
+    }> = [];
     const chartTotalAmount = filteredDeposits.reduce(
       (acc, d) => acc + (Number(d.amount) || 0),
       0
@@ -278,21 +288,75 @@ export async function GET(req: NextRequest) {
 
     if (timeframe === "1D") {
       const hourLabels = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00", "23:59"];
-      const buckets = hourLabels.map((label) => ({ date: label, amount: 0, count: 0 }));
+      const hourRanges = [
+        "00:00 – 03:59",
+        "04:00 – 07:59",
+        "08:00 – 11:59",
+        "12:00 – 15:59",
+        "16:00 – 19:59",
+        "20:00 – 23:59",
+        "23:59",
+      ];
+      const buckets = hourLabels.map((label, idx) => ({
+        date: label,
+        bucketKey: `hour-${idx}`,
+        fullDate: `24 Jam Terakhir (${hourRanges[idx]})`,
+        amount: 0,
+        count: 0,
+        freshAmount: 0,
+        freshCount: 0,
+        bebasAmount: 0,
+        bebasCount: 0,
+      }));
       filteredDeposits.forEach((d) => {
         const hr = new Date(d.created_at).getHours();
         const idx = Math.min(6, Math.floor(hr / 4));
-        buckets[idx].amount += Number(d.amount) || 0;
+        const amt = Number(d.amount) || 0;
+        const isBebas = (d.category_id || "good") === "bebas";
+        buckets[idx].amount += amt;
         buckets[idx].count += 1;
+        if (isBebas) {
+          buckets[idx].bebasAmount += amt;
+          buckets[idx].bebasCount += 1;
+        } else {
+          buckets[idx].freshAmount += amt;
+          buckets[idx].freshCount += 1;
+        }
       });
       chartSeries = buckets;
     } else {
-      const dayMap = new Map<string, { amount: number; count: number }>();
+      const dayMap = new Map<
+        string,
+        {
+          amount: number;
+          count: number;
+          freshAmount: number;
+          freshCount: number;
+          bebasAmount: number;
+          bebasCount: number;
+        }
+      >();
       filteredDeposits.forEach((d) => {
         const key = toYmd(new Date(d.created_at));
-        const cur = dayMap.get(key) || { amount: 0, count: 0 };
-        cur.amount += Number(d.amount) || 0;
+        const cur = dayMap.get(key) || {
+          amount: 0,
+          count: 0,
+          freshAmount: 0,
+          freshCount: 0,
+          bebasAmount: 0,
+          bebasCount: 0,
+        };
+        const amt = Number(d.amount) || 0;
+        const isBebas = (d.category_id || "good") === "bebas";
+        cur.amount += amt;
         cur.count += 1;
+        if (isBebas) {
+          cur.bebasAmount += amt;
+          cur.bebasCount += 1;
+        } else {
+          cur.freshAmount += amt;
+          cur.freshCount += 1;
+        }
         dayMap.set(key, cur);
       });
 
@@ -319,11 +383,24 @@ export async function GET(req: NextRequest) {
         const d = new Date(now);
         d.setDate(d.getDate() - i);
         const key = toYmd(d);
-        const entry = dayMap.get(key) || { amount: 0, count: 0 };
+        const entry = dayMap.get(key) || {
+          amount: 0,
+          count: 0,
+          freshAmount: 0,
+          freshCount: 0,
+          bebasAmount: 0,
+          bebasCount: 0,
+        };
         chartSeries.push({
           date: `${d.getDate()} ${MONTHS_ID[d.getMonth()]}`,
+          bucketKey: key,
+          fullDate: `${d.getDate()} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`,
           amount: entry.amount,
           count: entry.count,
+          freshAmount: entry.freshAmount,
+          freshCount: entry.freshCount,
+          bebasAmount: entry.bebasAmount,
+          bebasCount: entry.bebasCount,
         });
       }
     }
@@ -361,11 +438,13 @@ export async function GET(req: NextRequest) {
         .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
         .trim();
 
+      const createdDate = new Date(d.created_at);
       return {
         id: d.id,
         user_id: d.user_id,
         userName: userMap[d.user_id]?.name || "Pengguna",
         userEmail: userMap[d.user_id]?.email || "-",
+        userDana: userMap[d.user_id]?.dana || "-",
         gmail: d.gmail || d.normalized_gmail || "-",
         password: emailPassword,
         totp_secret: resolvedTotpSecret,
@@ -375,7 +454,10 @@ export async function GET(req: NextRequest) {
         categoryLabel: d.category_id === "good" ? "Gmail Fresh" : "Gmail Bebas",
         amount: Number(d.amount) || (d.category_id === "good" ? (cfgPricePerGmail || 1500) : 1000),
         note: cleanedNote || "-",
+        checked_at: d.checked_at || null,
         created_at: d.created_at,
+        ymd: toYmd(createdDate),
+        hourBucket: `hour-${Math.min(6, Math.floor(createdDate.getHours() / 4))}`,
       };
     });
 

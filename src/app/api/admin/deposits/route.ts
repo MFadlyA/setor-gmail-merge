@@ -5,12 +5,12 @@ import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
 import {
-  ISSUE_DEPOSIT_STATUSES,
   isAcceptedDepositStatus,
   isPendingDepositStatus,
   isRejectedDepositStatus,
   isIssueDepositStatus,
 } from "@/lib/mock-data";
+import { matchesDepositReasonFilter } from "@/lib/deposit-reason";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdminAuth(req);
@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
   try {
     const searchParams = req.nextUrl.searchParams;
     const filterStatus = searchParams.get("status") || "all";
+    const filterReason = searchParams.get("reason") || "all";
     const filterCategory = searchParams.get("category") || "all";
     const search = searchParams.get("search")?.toLowerCase().trim() || "";
 
@@ -38,29 +39,14 @@ export async function GET(req: NextRequest) {
       ),
       supabaseAdmin.from("setor_categories").select("*"),
       supabaseAdmin.from("app_settings").select("value").eq("key", "site_config").maybeSingle(),
-      fetchAllRows((from, to) => {
-        let q = supabaseAdmin
+      fetchAllRows((from, to) =>
+        supabaseAdmin
           .from("deposits")
           .select("*")
           .order("created_at", { ascending: false })
           .order("id", { ascending: true })
-          .range(from, to);
-        if (filterStatus === "accepted" || filterStatus === "diterima") {
-          q = q.in("status", ["accepted", "diterima"]);
-        } else if (filterStatus === "rejected" || filterStatus === "ditolak") {
-          q = q.in("status", ["rejected", "ditolak"]);
-        } else if (filterStatus === "pending" || filterStatus === "dicek") {
-          q = q.in("status", ["pending", "dicek"]);
-        } else if (filterStatus === "problematic" || filterStatus === "bermasalah") {
-          q = q.in("status", [...ISSUE_DEPOSIT_STATUSES]);
-        } else if (filterStatus !== "all") {
-          q = q.eq("status", filterStatus);
-        }
-        if (filterCategory !== "all") {
-          q = q.eq("category_id", filterCategory);
-        }
-        return q;
-      }),
+          .range(from, to)
+      ),
     ]);
 
     if (depError) throw depError;
@@ -152,20 +138,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Filter by search string if provided
-    if (search) {
-      items = items.filter(
-        (it) =>
-          it.gmail.toLowerCase().includes(search) ||
-          it.user_name.toLowerCase().includes(search) ||
-          it.user_email.toLowerCase().includes(search) ||
-          it.user_dana.toLowerCase().includes(search) ||
-          it.contact_info.toLowerCase().includes(search) ||
-          it.category_label.toLowerCase().includes(search)
-      );
-    }
-
-    // Stats calculations
+    // Stats calculations across all deposits (so KPI cards stay accurate even when filtering!)
     const allDeposits = depositsData || [];
 
     const stats = {
@@ -178,6 +151,45 @@ export async function GET(req: NextRequest) {
         .filter((d) => isAcceptedDepositStatus(d.status))
         .reduce((sum, d) => sum + (Number(d.amount) || 0), 0),
     };
+
+    // Apply category, status, reason, and search filters in memory
+    if (filterCategory !== "all") {
+      items = items.filter((it) => (it.category_id || "good") === filterCategory);
+    }
+
+    if (filterStatus !== "all") {
+      items = items.filter((it) => {
+        if (filterStatus === "accepted" || filterStatus === "diterima") {
+          return isAcceptedDepositStatus(it.status);
+        }
+        if (filterStatus === "rejected" || filterStatus === "ditolak") {
+          return isRejectedDepositStatus(it.status);
+        }
+        if (filterStatus === "pending" || filterStatus === "dicek") {
+          return isPendingDepositStatus(it.status);
+        }
+        if (filterStatus === "problematic" || filterStatus === "bermasalah") {
+          return isIssueDepositStatus(it.status);
+        }
+        return String(it.status || "").toLowerCase().trim() === filterStatus.toLowerCase().trim();
+      });
+    }
+
+    if (filterReason !== "all") {
+      items = items.filter((it) => matchesDepositReasonFilter(it.status, filterReason));
+    }
+
+    if (search) {
+      items = items.filter(
+        (it) =>
+          it.gmail.toLowerCase().includes(search) ||
+          it.user_name.toLowerCase().includes(search) ||
+          it.user_email.toLowerCase().includes(search) ||
+          it.user_dana.toLowerCase().includes(search) ||
+          it.contact_info.toLowerCase().includes(search) ||
+          it.category_label.toLowerCase().includes(search)
+      );
+    }
 
     return NextResponse.json({
       success: true,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import * as React from "react";
 import {
   Mail,
   Search,
@@ -14,29 +14,39 @@ import {
   KeyRound,
   AlertTriangle,
   RotateCcw,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
   Eye,
   EyeOff,
+  Filter,
 } from "lucide-react";
 import { Button } from "@/components/admin/ui/button";
-import { AdminLiveOtpCell } from "@/components/admin/ui/live-otp-cell";
 import {
   MaskedPasswordCell,
   logAdminCredentialAction,
   maskContactValue,
 } from "@/components/admin/ui/masked-secret-cell";
-import { Modal } from "@/components/admin/ui/modal";
-import { Textarea } from "@/components/admin/ui/input";
+import {
+  DepositDetailDrawer,
+  type NormalizedAdminDeposit,
+} from "@/components/admin/deposits/deposit-detail-drawer";
 import { adminFetch } from "@/lib/api-client";
 import {
   isPendingDepositStatus,
   isIssueDepositStatus,
-  getDepositStatusAdminMeta,
 } from "@/lib/mock-data";
+import {
+  DEPOSIT_REASON_FILTER_OPTIONS,
+  getDepositReasonMeta,
+  getDepositStatusSortRank,
+} from "@/lib/deposit-reason";
+
+type SortField = "created_at" | "status" | "category";
 
 export default function DepositsPage() {
-  // Gmail Deposits State
-  const [deposits, setDeposits] = useState<any[]>([]);
-  const [depositStats, setDepositStats] = useState({
+  const [deposits, setDeposits] = React.useState<any[]>([]);
+  const [depositStats, setDepositStats] = React.useState({
     total: 0,
     accepted: 0,
     pending: 0,
@@ -44,43 +54,38 @@ export default function DepositsPage() {
     rejected: 0,
     totalAmount: 0,
   });
-  const [isLoadingDeposits, setIsLoadingDeposits] = useState(true);
-  const [depositSearch, setDepositSearch] = useState("");
-  const [depositCategoryFilter, setDepositCategoryFilter] = useState("all");
-  const [depositStatusFilter, setDepositStatusFilter] = useState("all");
-  const [copiedGmailId, setCopiedGmailId] = useState<string | null>(null);
-  const [copiedPasswordId, setCopiedPasswordId] = useState<string | null>(null);
-  const [copiedSecretId, setCopiedSecretId] = useState<string | null>(null);
-  const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
-  const [categories, setCategories] = useState<any[]>([]);
+  const [isLoadingDeposits, setIsLoadingDeposits] = React.useState(true);
+  const [depositSearch, setDepositSearch] = React.useState("");
+  const [depositCategoryFilter, setDepositCategoryFilter] = React.useState("all");
+  const [depositStatusFilter, setDepositStatusFilter] = React.useState("all");
+  const [depositReasonFilter, setDepositReasonFilter] = React.useState("all");
+  const [sortField, setSortField] = React.useState<SortField>("created_at");
+  const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
+  const [showCredentialCols, setShowCredentialCols] = React.useState(false);
 
-  // Deposit Detail / Verification Modal
-  const [depositModalOpen, setDepositModalOpen] = useState(false);
-  const [selectedDeposit, setSelectedDeposit] = useState<any>(null);
-  const [depositAdminNote, setDepositAdminNote] = useState("");
-  const [isUpdatingDeposit, setIsUpdatingDeposit] = useState(false);
-  const [showModalPassword, setShowModalPassword] = useState(false);
-  const [showModalSecret, setShowModalSecret] = useState(false);
-  const [showModalOtp, setShowModalOtp] = useState(false);
-  const [showModalContact, setShowModalContact] = useState(false);
+  const [copiedGmailId, setCopiedGmailId] = React.useState<string | null>(null);
+  const [copiedContactId, setCopiedContactId] = React.useState<string | null>(null);
+  const [categories, setCategories] = React.useState<any[]>([]);
 
-  const openDepositModal = (dep: any) => {
-    setShowModalPassword(false);
-    setShowModalSecret(false);
-    setShowModalOtp(false);
-    setShowModalContact(false);
+  // Right-side Detail Drawer
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [selectedDeposit, setSelectedDeposit] = React.useState<NormalizedAdminDeposit | null>(null);
+  const [isUpdatingDeposit, setIsUpdatingDeposit] = React.useState(false);
+
+  const tableSectionRef = React.useRef<HTMLDivElement | null>(null);
+
+  const openDepositDrawer = (dep: any) => {
     setSelectedDeposit(dep);
-    setDepositAdminNote(dep.note !== "-" ? dep.note : "");
-    setDepositModalOpen(true);
+    setDrawerOpen(true);
   };
 
-  // Fetch Gmail deposits
-  const fetchDeposits = useCallback(async () => {
+  const fetchDeposits = React.useCallback(async () => {
     setIsLoadingDeposits(true);
     try {
       const params = new URLSearchParams();
       if (depositCategoryFilter !== "all") params.set("category", depositCategoryFilter);
       if (depositStatusFilter !== "all") params.set("status", depositStatusFilter);
+      if (depositReasonFilter !== "all") params.set("reason", depositReasonFilter);
       if (depositSearch) params.set("search", depositSearch);
 
       const res = await adminFetch(`/api/admin/deposits?${params.toString()}`);
@@ -95,16 +100,20 @@ export default function DepositsPage() {
     } finally {
       setIsLoadingDeposits(false);
     }
-  }, [depositCategoryFilter, depositStatusFilter, depositSearch]);
+  }, [depositCategoryFilter, depositStatusFilter, depositReasonFilter, depositSearch]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     const timer = setTimeout(() => {
       fetchDeposits();
-    }, 300);
+    }, 250);
     return () => clearTimeout(timer);
   }, [fetchDeposits]);
 
-  const handleUpdateDepositStatus = async (item: any, newStatus: string, customNote?: string) => {
+  const handleUpdateDepositStatus = async (
+    item: NormalizedAdminDeposit,
+    newStatus: "accepted" | "rejected" | "pending",
+    customNote?: string
+  ) => {
     setIsUpdatingDeposit(true);
     try {
       const res = await adminFetch("/api/admin/deposits", {
@@ -113,16 +122,15 @@ export default function DepositsPage() {
         body: JSON.stringify({
           id: item.id,
           newStatus,
-          adminNote: customNote !== undefined ? customNote : depositAdminNote,
+          adminNote: customNote ?? "",
         }),
       });
 
       const json = await res.json();
       if (json.success) {
-        setDepositModalOpen(false);
+        setDrawerOpen(false);
         setSelectedDeposit(null);
-        setDepositAdminNote("");
-        fetchDeposits();
+        await fetchDeposits();
       } else {
         alert(json.error || "Gagal mengubah status setoran Gmail");
       }
@@ -137,25 +145,7 @@ export default function DepositsPage() {
     if (navigator?.clipboard) {
       navigator.clipboard.writeText(text);
       setCopiedGmailId(id);
-      setTimeout(() => setCopiedGmailId(null), 2000);
-    }
-  };
-
-  const handleCopyPassword = (text: string, id: string, gmail?: string) => {
-    if (navigator?.clipboard && text && text !== "-") {
-      navigator.clipboard.writeText(text);
-      logAdminCredentialAction("COPY_PASSWORD", id, gmail);
-      setCopiedPasswordId(id);
-      setTimeout(() => setCopiedPasswordId(null), 2000);
-    }
-  };
-
-  const handleCopySecret = (text: string, id: string, gmail?: string) => {
-    if (navigator?.clipboard && text && text !== "-") {
-      navigator.clipboard.writeText(text);
-      logAdminCredentialAction("COPY_SECRET", id, gmail);
-      setCopiedSecretId(id);
-      setTimeout(() => setCopiedSecretId(null), 2000);
+      setTimeout(() => setCopiedGmailId(null), 1800);
     }
   };
 
@@ -164,31 +154,100 @@ export default function DepositsPage() {
       navigator.clipboard.writeText(text);
       logAdminCredentialAction("COPY_CONTACT", id, gmail);
       setCopiedContactId(id);
-      setTimeout(() => setCopiedContactId(null), 2000);
+      setTimeout(() => setCopiedContactId(null), 1800);
     }
   };
 
-  const isPendingStatus = (s?: string) => isPendingDepositStatus(s);
-  const isProblematicStatus = (s?: string) => isIssueDepositStatus(s);
+  const handleKpiSelect = (statusValue: string) => {
+    setDepositStatusFilter((prev) => (prev === statusValue && statusValue !== "all" ? "all" : statusValue));
+    setDepositReasonFilter("all");
+    tableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
+  const handleReasonChange = (val: string) => {
+    setDepositReasonFilter(val);
+    if (val !== "all" && depositStatusFilter !== "problematic") {
+      setDepositStatusFilter("problematic");
+    }
+  };
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortOrder(field === "created_at" ? "desc" : "asc");
+    }
+  };
+
+  // Discover any custom issue statuses in loaded deposits so dropdown is always exhaustive
+  const reasonOptions = React.useMemo(() => {
+    const known = new Set(DEPOSIT_REASON_FILTER_OPTIONS.map((o) => o.value));
+    const extras: Array<{ value: string; label: string }> = [];
+    for (const d of deposits) {
+      const meta = getDepositReasonMeta(d.status);
+      if (meta.isIssue && !known.has(meta.key)) {
+        known.add(meta.key);
+        extras.push({ value: meta.key, label: meta.label });
+      }
+    }
+    return [...DEPOSIT_REASON_FILTER_OPTIONS, ...extras];
+  }, [deposits]);
+
+  const sortedDeposits = React.useMemo(() => {
+    const list = [...deposits];
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortField === "created_at") {
+        cmp = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      } else if (sortField === "status") {
+        cmp = getDepositStatusSortRank(a.status) - getDepositStatusSortRank(b.status);
+        if (cmp === 0) {
+          cmp = String(a.status || "").localeCompare(String(b.status || ""));
+        }
+      } else if (sortField === "category") {
+        cmp = String(a.category_id || "good").localeCompare(String(b.category_id || "good"));
+      }
+      return sortOrder === "asc" ? cmp : -cmp;
+    });
+    return list;
+  }, [deposits, sortField, sortOrder]);
 
   const freshCatPrice = categories.find((c) => c.id === "good")?.price || 1500;
   const bebasCatPrice = categories.find((c) => c.id === "bebas")?.price || 1000;
+  const colSpanCount = showCredentialCols ? 11 : 8;
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) return <ArrowUpDown className="w-3 h-3 text-zinc-600" />;
+    return sortOrder === "asc" ? (
+      <ArrowUp className="w-3 h-3 text-emerald-400" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-emerald-400" />
+    );
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header bar for Gmails */}
+      {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <Mail className="w-5 h-5 text-emerald-400" />
-            Daftar Setoran Gmail & Email Diterima Admin
+            Meja Kerja Setoran Gmail
           </h2>
           <p className="text-xs text-zinc-400 mt-1">
-            Pantau dan verifikasi akun Gmail yang telah dibuat dan disetor pengguna, status penerimaan, dan pencairan saldo reward.
+            Klik kartu KPI untuk memfilter status, atau klik baris akun untuk membuka drawer timeline cek &amp; OTP 2FA.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-teal-500/25 bg-teal-500/10 px-3 py-1.5 text-xs">
+            <Wallet className="w-3.5 h-3.5 text-teal-400" />
+            <span className="text-zinc-300">Total Reward Cair:</span>
+            <b className="font-mono text-emerald-400">
+              Rp {depositStats.totalAmount.toLocaleString("id-ID")}
+            </b>
+          </div>
           <Button
             variant="secondary"
             size="sm"
@@ -197,684 +256,510 @@ export default function DepositsPage() {
             className="flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDeposits ? "animate-spin" : ""}`} />
-            <span>Refresh Gmail</span>
+            <span>Refresh</span>
           </Button>
         </div>
       </div>
 
-      {/* 5 KPI Summary Cards for Gmail Submissions - Centered Text & Numbers */}
+      {/* 5 Clickable KPI Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        {/* Total Setoran */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-sm flex flex-col items-center justify-center text-center hover:border-zinc-700/80 transition-all col-span-2 sm:col-span-1">
-          <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mb-2 shadow-sm">
-            <Mail className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Total Setoran</span>
-          <div className="text-2xl font-black text-white tracking-tight mt-1">
-            {depositStats.total.toLocaleString("id-ID")}
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-0.5">Semua akun Gmail disetor</p>
-        </div>
-
-        {/* Diterima (Approved) */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-sm flex flex-col items-center justify-center text-center hover:border-zinc-700/80 transition-all">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mb-2 shadow-sm">
-            <CheckCircle className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Diterima (Approved)</span>
-          <div className="text-2xl font-black text-emerald-400 tracking-tight mt-1">
-            {depositStats.accepted.toLocaleString("id-ID")}
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-0.5">Tervalidasi & Reward Cair</p>
-        </div>
-
-        {/* Menunggu Cek */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-sm flex flex-col items-center justify-center text-center hover:border-zinc-700/80 transition-all">
-          <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center mb-2 shadow-sm">
-            <Clock className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Menunggu Cek</span>
-          <div className="text-2xl font-black text-sky-400 tracking-tight mt-1">
-            {depositStats.pending.toLocaleString("id-ID")}
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-0.5">Dalam antrean cek</p>
-        </div>
-
-        {/* Butuh Tindakan / Bermasalah */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-sm flex flex-col items-center justify-center text-center hover:border-amber-500/40 transition-all">
-          <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 flex items-center justify-center mb-2 shadow-sm">
-            <AlertTriangle className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Butuh Tindakan</span>
-          <div className="text-2xl font-black text-amber-400 tracking-tight mt-1">
-            {(depositStats.problematic || 0).toLocaleString("id-ID")}
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-0.5">2FA / Captcha / Verif HP</p>
-        </div>
-
-        {/* Reward Diberikan */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-sm flex flex-col items-center justify-center text-center hover:border-zinc-700/80 transition-all">
-          <div className="w-9 h-9 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-400 flex items-center justify-center mb-2 shadow-sm">
-            <Wallet className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Reward Diberikan</span>
-          <div className="text-2xl font-black text-emerald-400 font-mono tracking-tight mt-1">
-            Rp {depositStats.totalAmount.toLocaleString("id-ID")}
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-0.5">Total saldo reward masuk</p>
-        </div>
+        {[
+          {
+            id: "all",
+            title: "Total Disetor",
+            value: depositStats.total,
+            sub: "Semua akun masuk",
+            icon: Mail,
+            iconTone: "bg-blue-500/10 border-blue-500/20 text-blue-400",
+            valueTone: "text-white",
+            activeBorder: "border-blue-500/70 ring-2 ring-blue-500/25 bg-blue-950/20",
+            colSpan: "col-span-2 sm:col-span-1",
+          },
+          {
+            id: "accepted",
+            title: "Diterima",
+            value: depositStats.accepted,
+            sub: `Rp ${depositStats.totalAmount.toLocaleString("id-ID")} cair`,
+            icon: CheckCircle,
+            iconTone: "bg-emerald-500/10 border-emerald-500/20 text-emerald-400",
+            valueTone: "text-emerald-400",
+            activeBorder: "border-emerald-500/70 ring-2 ring-emerald-500/25 bg-emerald-950/20",
+            colSpan: "",
+          },
+          {
+            id: "pending",
+            title: "Dicek",
+            value: depositStats.pending,
+            sub: "Menunggu verifikasi",
+            icon: Clock,
+            iconTone: "bg-sky-500/10 border-sky-500/20 text-sky-400",
+            valueTone: "text-sky-400",
+            activeBorder: "border-sky-500/70 ring-2 ring-sky-500/25 bg-sky-950/20",
+            colSpan: "",
+          },
+          {
+            id: "problematic",
+            title: "Butuh Tindakan",
+            value: depositStats.problematic || 0,
+            sub: "2FA / Verif HP / Password",
+            icon: AlertTriangle,
+            iconTone: "bg-amber-500/10 border-amber-500/25 text-amber-400",
+            valueTone: "text-amber-400",
+            activeBorder: "border-amber-500/70 ring-2 ring-amber-500/25 bg-amber-950/20",
+            colSpan: "",
+          },
+          {
+            id: "rejected",
+            title: "Ditolak",
+            value: depositStats.rejected,
+            sub: "Tidak memenuhi syarat",
+            icon: XCircle,
+            iconTone: "bg-rose-500/10 border-rose-500/20 text-rose-400",
+            valueTone: "text-rose-400",
+            activeBorder: "border-rose-500/70 ring-2 ring-rose-500/25 bg-rose-950/20",
+            colSpan: "",
+          },
+        ].map((kpi) => {
+          const Icon = kpi.icon;
+          const isActive = depositStatusFilter === kpi.id;
+          return (
+            <button
+              key={kpi.id}
+              type="button"
+              onClick={() => handleKpiSelect(kpi.id)}
+              aria-pressed={isActive}
+              className={`p-4 rounded-2xl border shadow-sm flex flex-col items-center justify-center text-center transition-all cursor-pointer hover:-translate-y-0.5 ${kpi.colSpan} ${
+                isActive
+                  ? kpi.activeBorder
+                  : "bg-zinc-900/80 border-zinc-800 hover:border-zinc-700"
+              }`}
+            >
+              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center mb-2 shadow-sm ${kpi.iconTone}`}>
+                <Icon className="w-4 h-4" />
+              </div>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                {kpi.title}
+              </span>
+              <div className={`text-2xl font-black tracking-tight mt-1 font-mono ${kpi.valueTone}`}>
+                {kpi.value.toLocaleString("id-ID")}
+              </div>
+              <p className="text-[11px] text-zinc-500 mt-0.5">{kpi.sub}</p>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Filter Kategori & Pencarian (Pencarian ditaruh dibawah kategori) */}
-      <div className="space-y-3">
-        {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 p-1 bg-zinc-900 border border-zinc-800 rounded-xl overflow-x-auto no-scrollbar flex-wrap sm:flex-nowrap w-full sm:w-max">
-          {[
-            { label: "Semua Kategori", value: "all" },
-            { label: `Gmail Fresh (Rp ${Number(freshCatPrice).toLocaleString("id-ID")})`, value: "good" },
-            { label: `Gmail Lama / Bebas (Rp ${Number(bebasCatPrice).toLocaleString("id-ID")})`, value: "bebas" },
-          ].map((tab) => (
-            <button
-              key={tab.value}
-              onClick={() => setDepositCategoryFilter(tab.value)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${depositCategoryFilter === tab.value
-                ? "bg-emerald-600 text-white shadow-sm"
-                : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+      {/* Filters Toolbar */}
+      <div ref={tableSectionRef} className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Category Tabs */}
+          <div className="flex items-center gap-1.5 p-1 bg-zinc-900 border border-zinc-800 rounded-xl overflow-x-auto no-scrollbar flex-wrap sm:flex-nowrap">
+            {[
+              { label: "Semua Kategori", value: "all" },
+              { label: `Gmail Fresh (Rp ${Number(freshCatPrice).toLocaleString("id-ID")})`, value: "good" },
+              { label: `Gmail Lama / Bebas (Rp ${Number(bebasCatPrice).toLocaleString("id-ID")})`, value: "bebas" },
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setDepositCategoryFilter(tab.value)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
+                  depositCategoryFilter === tab.value
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
                 }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Toggle Sensitive Columns */}
+          <button
+            type="button"
+            onClick={() => setShowCredentialCols((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              showCredentialCols
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+            }`}
+            title="Sembunyikan/tampilkan kolom Password, Secret, dan OTP di tabel"
+          >
+            {showCredentialCols ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{showCredentialCols ? "Sembunyikan Kolom Kredensial" : "Tampilkan Kolom Kredensial"}</span>
+          </button>
         </div>
 
-        {/* Search and Status filter - Diletakkan di bawah pilih kategori */}
-        <div className="flex flex-col sm:flex-row gap-2.5 items-center w-full">
-          <div className="relative flex-1 w-full">
-            <Search className="w-4 h-4 absolute left-3.5 top-3 text-zinc-400" />
+        {/* Search + Status + Reason Filter */}
+        <div className="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center w-full">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute left-3.5 top-3 text-zinc-400 pointer-events-none" />
             <input
               type="text"
-              placeholder="Cari alamat Gmail disetor, nama penyetor, email, atau nomor DANA..."
+              placeholder="Cari alamat Gmail, nama penyetor, email, kontak, atau nomor DANA..."
               value={depositSearch}
               onChange={(e) => setDepositSearch(e.target.value)}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
             />
           </div>
 
-          <select
-            value={depositStatusFilter}
-            onChange={(e) => setDepositStatusFilter(e.target.value)}
-            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 w-full sm:w-auto"
-          >
-            <option value="all">Semua Status ({depositStats.total})</option>
-            <option value="pending">Menunggu Cek ({depositStats.pending})</option>
-            <option value="problematic">Butuh Tindakan ({depositStats.problematic || 0})</option>
-            <option value="need_2fa">↳ Butuh 2FA</option>
-            <option value="need_phone_verify">↳ Butuh Verifikasi HP</option>
-            <option value="captcha_checkpoint">↳ Terkena Captcha</option>
-            <option value="unknown">↳ Tidak Diketahui</option>
-            <option value="accepted">Diterima ({depositStats.accepted})</option>
-            <option value="rejected">Ditolak ({depositStats.rejected})</option>
-          </select>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            {/* Status Filter */}
+            <select
+              value={depositStatusFilter}
+              onChange={(e) => {
+                setDepositStatusFilter(e.target.value);
+                if (e.target.value !== "problematic" && e.target.value !== "all") {
+                  setDepositReasonFilter("all");
+                }
+              }}
+              className="bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 w-full sm:w-auto cursor-pointer"
+            >
+              <option value="all">Semua Status ({depositStats.total})</option>
+              <option value="pending">Dicek ({depositStats.pending})</option>
+              <option value="problematic">Butuh Tindakan ({depositStats.problematic || 0})</option>
+              <option value="accepted">Diterima ({depositStats.accepted})</option>
+              <option value="rejected">Ditolak ({depositStats.rejected})</option>
+            </select>
+
+            {/* Filter Alasan Butuh Tindakan (sourced from deposits.status) */}
+            <div className="relative flex items-center w-full sm:w-auto">
+              <Filter className="w-3.5 h-3.5 text-amber-400 absolute left-3 pointer-events-none" />
+              <select
+                value={depositReasonFilter}
+                onChange={(e) => handleReasonChange(e.target.value)}
+                aria-label="Filter Alasan Butuh Tindakan"
+                className={`border rounded-xl pl-8 pr-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/50 w-full sm:w-auto cursor-pointer ${
+                  depositReasonFilter !== "all"
+                    ? "bg-amber-950/30 border-amber-500/40 text-amber-200 font-semibold"
+                    : "bg-zinc-900 border-zinc-800 text-zinc-200"
+                }`}
+              >
+                {reasonOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-zinc-900 text-zinc-100">
+                    {opt.value === "all" ? "Alasan Butuh Tindakan: Semua" : `Alasan: ${opt.label}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(depositStatusFilter !== "all" ||
+              depositReasonFilter !== "all" ||
+              depositCategoryFilter !== "all" ||
+              depositSearch.trim() !== "") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDepositStatusFilter("all");
+                  setDepositReasonFilter("all");
+                  setDepositCategoryFilter("all");
+                  setDepositSearch("");
+                }}
+                className="px-3 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-rose-400 cursor-pointer whitespace-nowrap"
+              >
+                Reset Filter
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Gmails Table */}
+      {/* Gmails Table with Sticky Header */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
+        <div className="max-h-[680px] overflow-auto">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-zinc-950/80 border-b border-zinc-800 text-zinc-400 font-semibold uppercase tracking-wider text-[10px]">
-                <th className="py-3 px-4 whitespace-nowrap">Tanggal Setor</th>
+            <thead className="sticky top-0 z-10 bg-zinc-950/95 backdrop-blur border-b border-zinc-800">
+              <tr className="text-zinc-400 font-semibold uppercase tracking-wider text-[10px]">
+                <th
+                  onClick={() => toggleSort("created_at")}
+                  className="py-3 px-4 whitespace-nowrap cursor-pointer hover:text-zinc-200 select-none"
+                  title="Urutkan berdasarkan Tanggal Setor"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span>Tanggal Setor</span>
+                    {renderSortIcon("created_at")}
+                  </span>
+                </th>
                 <th className="py-3 px-4 whitespace-nowrap">Akun Gmail Disetor</th>
-                <th className="py-3 px-4 whitespace-nowrap">Password</th>
+                {showCredentialCols && (
+                  <>
+                    <th className="py-3 px-4 whitespace-nowrap">Password</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Secret 2FA</th>
+                    <th className="py-3 px-4 whitespace-nowrap">OTP 2FA</th>
+                  </>
+                )}
                 <th className="py-3 px-4 whitespace-nowrap">Penyetor (Member)</th>
-                <th className="py-3 px-4 whitespace-nowrap">Secret Code Google</th>
-                <th className="py-3 px-4 whitespace-nowrap">OTP 2FA</th>
                 <th className="py-3 px-4 whitespace-nowrap">Kontak TG / WA</th>
-                <th className="py-3 px-4 whitespace-nowrap">Kategori</th>
+                <th
+                  onClick={() => toggleSort("category")}
+                  className="py-3 px-4 whitespace-nowrap cursor-pointer hover:text-zinc-200 select-none"
+                  title="Urutkan berdasarkan Kategori"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span>Kategori</span>
+                    {renderSortIcon("category")}
+                  </span>
+                </th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Reward</th>
-                <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
+                <th
+                  onClick={() => toggleSort("status")}
+                  className="py-3 px-4 text-center whitespace-nowrap cursor-pointer hover:text-zinc-200 select-none"
+                  title="Urutkan berdasarkan Status / Alasan"
+                >
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Status &amp; Alasan</span>
+                    {renderSortIcon("status")}
+                  </span>
+                </th>
                 <th className="py-3 px-4 whitespace-nowrap">Catatan</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Aksi Verifikasi</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/80 text-zinc-200">
               {isLoadingDeposits ? (
                 <tr>
-                  <td colSpan={12} className="py-12 text-center text-zinc-500">
+                  <td colSpan={colSpanCount} className="py-12 text-center text-zinc-500">
                     <div className="flex flex-col items-center gap-2">
                       <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
                       <span>Memuat data setoran Gmail...</span>
                     </div>
                   </td>
                 </tr>
-              ) : deposits.length === 0 ? (
+              ) : sortedDeposits.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-12 text-center text-zinc-500">
+                  <td colSpan={colSpanCount} className="py-12 text-center text-zinc-500">
                     <div className="flex flex-col items-center gap-2 max-w-sm mx-auto">
                       <Mail className="w-8 h-8 text-zinc-600" />
-                      <p className="font-medium text-zinc-400">Belum ada akun Gmail yang disetor</p>
+                      <p className="font-medium text-zinc-400">Tidak ada akun Gmail yang sesuai filter</p>
                       <p className="text-[11px] text-zinc-600">
-                        Data setoran akun Gmail dari pengguna melalui website setorgmail.com akan otomatis tampil dan bisa diverifikasi di sini.
+                        Ubah filter status/alasan di atas atau klik Reset Filter untuk menampilkan seluruh setoran.
                       </p>
                     </div>
                   </td>
                 </tr>
               ) : (
-                deposits.map((dep) => (
-                  <tr key={dep.id} className="hover:bg-zinc-800/40 transition-colors">
-                    <td className="py-3 px-4 text-zinc-400 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>
-                          {new Date(dep.created_at).toLocaleDateString("id-ID", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-                    </td>
+                sortedDeposits.map((dep) => {
+                  const reasonInfo = getDepositReasonMeta(dep.status);
+                  const isPending = isPendingDepositStatus(dep.status);
+                  const isIssue = isIssueDepositStatus(dep.status);
+                  const isSelected = drawerOpen && selectedDeposit?.id === dep.id;
 
-                    <td className="py-3 px-4 font-mono font-medium text-zinc-100">
-                      <div className="flex items-center gap-2">
-                        <span className="text-emerald-400">{dep.gmail}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(dep.gmail, dep.id)}
-                          title="Salin Gmail"
-                          className="text-zinc-500 hover:text-zinc-200 transition-colors p-1 rounded hover:bg-zinc-800 cursor-pointer"
-                        >
-                          {copiedGmailId === dep.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </td>
+                  return (
+                    <tr
+                      key={dep.id}
+                      onClick={() => openDepositDrawer(dep)}
+                      className={`transition-colors cursor-pointer ${
+                        isSelected ? "bg-emerald-500/10" : "hover:bg-zinc-800/40"
+                      }`}
+                    >
+                      <td className="py-3 px-4 text-zinc-400 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>
+                            {new Date(dep.created_at).toLocaleDateString("id-ID", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                      </td>
 
-                    <td className="py-3 px-4 font-mono whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <KeyRound className="w-3 h-3 text-sky-400 shrink-0" />
-                        <MaskedPasswordCell
-                          password={dep.password}
-                          depositId={dep.id}
-                          gmail={dep.gmail}
-                          toneClass="text-sky-300"
-                        />
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-zinc-200">{dep.user_name}</div>
-                      <div className="text-[11px] text-zinc-500">
-                        {dep.user_email} • DANA: {dep.user_dana}
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-4 font-mono whitespace-nowrap">
-                      {dep.totp_secret && dep.totp_secret !== "-" ? (
-                        <button
-                          type="button"
-                          onClick={() => openDepositModal(dep)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/25 bg-zinc-950/90 hover:bg-zinc-900 px-2.5 py-1 text-xs text-indigo-300 cursor-pointer"
-                          title="Secret Code disembunyikan. Klik untuk buka detail."
-                        >
-                          <span className="tracking-widest">••••••••</span>
-                        </button>
-                      ) : (
-                        <span className="text-zinc-500">-</span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {dep.totp_secret && dep.totp_secret !== "-" ? (
-                        <button
-                          type="button"
-                          onClick={() => openDepositModal(dep)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-950/30 hover:bg-amber-950/50 px-2.5 py-1 text-[11px] font-semibold text-amber-300 cursor-pointer transition-colors"
-                          title="Buka detail untuk melihat OTP 2FA"
-                        >
-                          <span>2FA • Buka Detail</span>
-                        </button>
-                      ) : (
-                        <span className="text-zinc-500">-</span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {dep.contact_info && dep.contact_info !== "-" ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-300 font-mono">
+                      <td className="py-3 px-4 font-mono font-medium text-zinc-100">
+                        <div className="flex items-center gap-2">
+                          <span className="text-emerald-400 hover:underline">{dep.gmail}</span>
                           <button
                             type="button"
-                            onClick={() => openDepositModal(dep)}
-                            className="font-semibold hover:text-cyan-200 cursor-pointer"
-                            title="Klik Detail untuk melihat kontak penuh"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopy(dep.gmail, dep.id);
+                            }}
+                            title="Salin Gmail"
+                            className="text-zinc-500 hover:text-zinc-200 transition-colors p-1 rounded hover:bg-zinc-800 cursor-pointer"
                           >
-                            {maskContactValue(dep.contact_info)}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyContact(dep.contact_info, dep.id, dep.gmail)}
-                            title="Salin Kontak Telegram / WA"
-                            className="text-zinc-400 hover:text-white transition-colors p-0.5 rounded hover:bg-zinc-800 cursor-pointer"
-                          >
-                            {copiedContactId === dep.id ? (
-                              <Check className="w-3 h-3 text-emerald-400" />
+                            {copiedGmailId === dep.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
                             ) : (
-                              <Copy className="w-3 h-3" />
+                              <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </div>
-                      ) : (
-                        <span className="text-zinc-500">-</span>
-                      )}
-                    </td>
+                      </td>
 
-                    <td className="py-3 px-4">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${dep.category_id === "good"
-                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                          : "bg-blue-500/10 text-blue-400 border-blue-500/20"
-                          }`}
-                      >
-                        {dep.category_label}
-                      </span>
-                    </td>
-
-                    <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
-                      Rp {Number(dep.amount).toLocaleString("id-ID")}
-                    </td>
-
-                    <td className="py-3 px-4 text-center whitespace-nowrap">
-                      {(() => {
-                        const statusInfo = getDepositStatusAdminMeta(dep.status);
-                        return (
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${statusInfo.badgeClass}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClass}`} />
-                            {statusInfo.label}
-                          </span>
-                        );
-                      })()}
-                    </td>
-
-                    <td className="py-3 px-4 max-w-xs text-zinc-400 truncate">
-                      {dep.note || "-"}
-                    </td>
-
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {isPendingStatus(dep.status) || isProblematicStatus(dep.status) ? (
-                          <>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => openDepositModal(dep)}
-                              className="px-2 py-1 text-[11px] text-zinc-300"
-                            >
-                              Detail
-                            </Button>
-                            <Button
-                              variant="success"
-                              size="sm"
-                              disabled={isUpdatingDeposit}
-                              onClick={() => handleUpdateDepositStatus(dep, "accepted", "Disetujui Admin")}
-                              className="px-2 py-1 text-[11px] flex items-center gap-1"
-                            >
-                              <CheckCircle className="w-3 h-3" />
-                              <span>Terima</span>
-                            </Button>
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={isUpdatingDeposit}
-                              onClick={() => openDepositModal(dep)}
-                              className="px-2 py-1 text-[11px] flex items-center gap-1"
-                            >
-                              <XCircle className="w-3 h-3" />
-                              <span>Tolak</span>
-                            </Button>
-                            {isProblematicStatus(dep.status) && (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={isUpdatingDeposit}
-                                onClick={() =>
-                                  handleUpdateDepositStatus(
-                                    dep,
-                                    "pending",
-                                    "Direset ke Pending oleh Admin"
-                                  )
-                                }
-                                title="Kembalikan status ke Pending untuk dicek ulang"
-                                className="px-2 py-1 text-[11px] flex items-center gap-1 text-sky-300 border-sky-500/30 hover:text-white"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>Reset ke Pending</span>
-                              </Button>
+                      {showCredentialCols && (
+                        <>
+                          <td className="py-3 px-4 font-mono whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="inline-flex items-center gap-1.5">
+                              <KeyRound className="w-3 h-3 text-sky-400 shrink-0" />
+                              <MaskedPasswordCell
+                                password={dep.password}
+                                depositId={dep.id}
+                                gmail={dep.gmail}
+                                toneClass="text-sky-300"
+                              />
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono whitespace-nowrap">
+                            {dep.totp_secret && dep.totp_secret !== "-" ? (
+                              <span className="inline-flex items-center rounded-lg border border-indigo-500/25 bg-zinc-950/90 px-2.5 py-1 text-xs text-indigo-300 tracking-widest">
+                                ••••••••
+                              </span>
+                            ) : (
+                              <span className="text-zinc-500">-</span>
                             )}
-                          </>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {dep.totp_secret && dep.totp_secret !== "-" ? (
+                              <span className="inline-flex items-center rounded-lg border border-amber-500/30 bg-amber-950/30 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
+                                Buka Drawer
+                              </span>
+                            ) : (
+                              <span className="text-zinc-500">-</span>
+                            )}
+                          </td>
+                        </>
+                      )}
+
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-zinc-200">{dep.user_name}</div>
+                        <div className="text-[11px] text-zinc-500">
+                          {dep.user_email} • DANA: {dep.user_dana}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        {dep.contact_info && dep.contact_info !== "-" ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-300 font-mono">
+                            <button
+                              type="button"
+                              onClick={() => openDepositDrawer(dep)}
+                              className="font-semibold hover:text-cyan-200 cursor-pointer"
+                              title="Klik untuk buka detail kontak penuh"
+                            >
+                              {maskContactValue(dep.contact_info)}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyContact(dep.contact_info, dep.id, dep.gmail)}
+                              title="Salin Kontak Telegram / WA"
+                              className="text-zinc-400 hover:text-white transition-colors p-0.5 rounded hover:bg-zinc-800 cursor-pointer"
+                            >
+                              {copiedContactId === dep.id ? (
+                                <Check className="w-3 h-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                          </div>
                         ) : (
+                          <span className="text-zinc-500">-</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                            dep.category_id === "good"
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                              : "bg-blue-500/10 text-blue-400 border-blue-500/20"
+                          }`}
+                        >
+                          {dep.category_label}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
+                        Rp {Number(dep.amount).toLocaleString("id-ID")}
+                      </td>
+
+                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${reasonInfo.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${reasonInfo.dotClass}`} />
+                          {reasonInfo.label}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-4 max-w-[180px] text-zinc-400 truncate">
+                        {dep.note || "-"}
+                      </td>
+
+                      <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1.5">
                           <Button
                             variant="secondary"
                             size="sm"
-                            onClick={() => openDepositModal(dep)}
-                            className="px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                            onClick={() => openDepositDrawer(dep)}
+                            className="px-2.5 py-1 text-[11px] text-zinc-200"
                           >
-                            Detail
+                            Drawer
                           </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {(isPending || isIssue) && (
+                            <>
+                              <Button
+                                variant="success"
+                                size="sm"
+                                disabled={isUpdatingDeposit}
+                                onClick={() =>
+                                  handleUpdateDepositStatus(dep, "accepted", "Disetujui Admin")
+                                }
+                                className="px-2 py-1 text-[11px] flex items-center gap-1"
+                              >
+                                <CheckCircle className="w-3 h-3" />
+                                <span>Terima</span>
+                              </Button>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={isUpdatingDeposit}
+                                onClick={() => openDepositDrawer(dep)}
+                                className="px-2 py-1 text-[11px] flex items-center gap-1"
+                              >
+                                <XCircle className="w-3 h-3" />
+                                <span>Tolak</span>
+                              </Button>
+                              {isIssue && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={isUpdatingDeposit}
+                                  onClick={() =>
+                                    handleUpdateDepositStatus(
+                                      dep,
+                                      "pending",
+                                      "Direset ke Pending oleh Admin"
+                                    )
+                                  }
+                                  title="Kembalikan status ke Pending"
+                                  className="px-2 py-1 text-[11px] flex items-center gap-1 text-sky-300 border-sky-500/30 hover:text-white"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Detail & Verification Modal for Gmail Deposit */}
-      <Modal
-        isOpen={depositModalOpen}
-        onClose={() => setDepositModalOpen(false)}
-        title="Rincian & Verifikasi Setoran Gmail"
-        subtitle={`ID: ${selectedDeposit?.id || "-"}`}
-        footer={
-          <div className="flex items-center justify-between w-full">
-            <div className="text-xs text-zinc-500">
-              Kategori: <span className="font-semibold text-emerald-400">{selectedDeposit?.category_label}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                onClick={() => setDepositModalOpen(false)}
-                disabled={isUpdatingDeposit}
-              >
-                Tutup
-              </Button>
-              {(isPendingStatus(selectedDeposit?.status) ||
-                isProblematicStatus(selectedDeposit?.status)) && (
-                  <>
-                    {isProblematicStatus(selectedDeposit?.status) && (
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          handleUpdateDepositStatus(
-                            selectedDeposit,
-                            "pending",
-                            depositAdminNote.trim() || "Direset ke Pending oleh Admin"
-                          )
-                        }
-                        isLoading={isUpdatingDeposit}
-                        className="flex items-center gap-1 text-sky-300 border-sky-500/30"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset ke Pending</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="danger"
-                      onClick={() => handleUpdateDepositStatus(selectedDeposit, "rejected")}
-                      isLoading={isUpdatingDeposit}
-                    >
-                      Tolak Setoran
-                    </Button>
-                    <Button
-                      variant="success"
-                      onClick={() =>
-                        handleUpdateDepositStatus(
-                          selectedDeposit,
-                          "accepted",
-                          depositAdminNote.trim() || "Disetujui Admin"
-                        )
-                      }
-                      isLoading={isUpdatingDeposit}
-                    >
-                      Terima & Tambah Saldo
-                    </Button>
-                  </>
-                )}
-            </div>
-          </div>
-        }
-      >
-        <div className="space-y-4 text-xs">
-          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Akun Gmail:</span>
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono font-bold text-emerald-400 text-sm select-all">
-                  {selectedDeposit?.gmail}
-                </span>
-                {selectedDeposit?.gmail && (
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(selectedDeposit.gmail, `modal-${selectedDeposit.id}`)}
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title="Salin Gmail"
-                  >
-                    {copiedGmailId === `modal-${selectedDeposit.id}` ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Password Akun:</span>
-              {selectedDeposit?.password && selectedDeposit.password !== "-" ? (
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`font-mono font-bold text-sm ${
-                      showModalPassword ? "text-sky-300 select-all" : "text-zinc-400 tracking-widest"
-                    }`}
-                  >
-                    {showModalPassword ? selectedDeposit.password : "••••••••"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !showModalPassword;
-                      setShowModalPassword(next);
-                      if (next && selectedDeposit?.id) {
-                        logAdminCredentialAction("REVEAL_PASSWORD", selectedDeposit.id, selectedDeposit.gmail);
-                      }
-                    }}
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title={showModalPassword ? "Sembunyikan Password" : "Tampilkan Password"}
-                  >
-                    {showModalPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyPassword(selectedDeposit.password, `modal-${selectedDeposit.id}`, selectedDeposit.gmail)
-                    }
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title="Salin Password"
-                  >
-                    {copiedPasswordId === `modal-${selectedDeposit.id}` ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <span className="text-zinc-500">-</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Secret Code Google:</span>
-              {selectedDeposit?.totp_secret && selectedDeposit.totp_secret !== "-" ? (
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`font-mono font-bold text-xs ${
-                      showModalSecret ? "text-indigo-300 select-all" : "text-zinc-400 tracking-widest"
-                    }`}
-                  >
-                    {showModalSecret ? selectedDeposit.totp_secret : "••••••••••••"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !showModalSecret;
-                      setShowModalSecret(next);
-                      if (next && selectedDeposit?.id) {
-                        logAdminCredentialAction("REVEAL_SECRET", selectedDeposit.id, selectedDeposit.gmail);
-                      }
-                    }}
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title={showModalSecret ? "Sembunyikan Secret Code" : "Tampilkan Secret Code"}
-                  >
-                    {showModalSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopySecret(selectedDeposit.totp_secret, `modal-${selectedDeposit.id}`, selectedDeposit.gmail)
-                    }
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title="Salin Secret Code"
-                  >
-                    {copiedSecretId === `modal-${selectedDeposit.id}` ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <span className="text-zinc-500">-</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">OTP 2FA Live:</span>
-              {selectedDeposit?.totp_secret && selectedDeposit.totp_secret !== "-" ? (
-                showModalOtp ? (
-                  <AdminLiveOtpCell
-                    secret={selectedDeposit.totp_secret}
-                    onCopy={() => {
-                      if (selectedDeposit?.id) {
-                        logAdminCredentialAction("COPY_OTP", selectedDeposit.id, selectedDeposit.gmail);
-                      }
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowModalOtp(true);
-                      if (selectedDeposit?.id) {
-                        logAdminCredentialAction("REVEAL_OTP", selectedDeposit.id, selectedDeposit.gmail);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/40 hover:bg-amber-950/70 px-2.5 py-1 text-[11px] font-bold text-amber-300 cursor-pointer"
-                  >
-                    <Eye className="w-3 h-3" />
-                    <span>Tampilkan OTP Live</span>
-                  </button>
-                )
-              ) : (
-                <span className="text-zinc-500">-</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Kontak Telegram / WA:</span>
-              {selectedDeposit?.contact_info && selectedDeposit.contact_info !== "-" ? (
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`font-mono font-bold text-xs ${
-                      showModalContact ? "text-cyan-300 select-all" : "text-zinc-300"
-                    }`}
-                  >
-                    {showModalContact
-                      ? selectedDeposit.contact_info
-                      : maskContactValue(selectedDeposit.contact_info)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !showModalContact;
-                      setShowModalContact(next);
-                      if (next && selectedDeposit?.id) {
-                        logAdminCredentialAction("REVEAL_CONTACT", selectedDeposit.id, selectedDeposit.gmail);
-                      }
-                    }}
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title={showModalContact ? "Sembunyikan Kontak" : "Tampilkan Kontak"}
-                  >
-                    {showModalContact ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyContact(selectedDeposit.contact_info, `modal-${selectedDeposit.id}`, selectedDeposit.gmail)
-                    }
-                    className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                    title="Salin Kontak"
-                  >
-                    {copiedContactId === `modal-${selectedDeposit.id}` ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <span className="text-zinc-500">-</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-zinc-500">Penyetor (Member):</span>
-              <span className="font-semibold text-zinc-200">
-                {selectedDeposit?.user_name} ({selectedDeposit?.user_email})
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-zinc-500">Nomor DANA:</span>
-              <span className="font-mono text-zinc-300">{selectedDeposit?.user_dana || "-"}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-zinc-500">Reward Saldo:</span>
-              <span className="font-bold text-emerald-400 font-mono text-sm">
-                Rp {Number(selectedDeposit?.amount || 0).toLocaleString("id-ID")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-zinc-500">Status Saat Ini:</span>
-              {(() => {
-                const modalStatusInfo = getDepositStatusAdminMeta(selectedDeposit?.status);
-                return (
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${modalStatusInfo.badgeClass}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${modalStatusInfo.dotClass}`} />
-                    {modalStatusInfo.label}
-                  </span>
-                );
-              })()}
-            </div>
-          </div>
-
-          <div>
-            <Textarea
-              label="Catatan Admin / Alasan"
-              placeholder="Contoh: Email valid & password sesuai / Password salah"
-              value={depositAdminNote}
-              onChange={(e) => setDepositAdminNote(e.target.value)}
-            />
-          </div>
-        </div>
-      </Modal>
+      {/* Right-Side Slide-Over Detail Drawer */}
+      <DepositDetailDrawer
+        deposit={selectedDeposit}
+        isOpen={drawerOpen}
+        isUpdating={isUpdatingDeposit}
+        onClose={() => setDrawerOpen(false)}
+        onUpdateStatus={handleUpdateDepositStatus}
+      />
     </div>
   );
 }
