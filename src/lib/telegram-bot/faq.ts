@@ -72,6 +72,6 @@ export function answerFreeText(text: string, cfg: SiteConfig): string {
   return (
     buildFaqText(cfg) +
     `\n\n<b>Perintah yang tersedia:</b>\n` +
-    `/start • /status • /saldo • /faq • /unlink`
+    `/start • /status • /saldo • /riwayat • /wd • /lapor • /faq • /unlink`
   );
 }

@@ -271,6 +271,145 @@ export async function buildPendingDepositsText(): Promise<string> {
   ].join("\n");
 }
 
+export async function buildAdminAntreanText(): Promise<string> {
+  const today = wibDayRange(0);
+
+  const [
+    activePending,
+    activeIssue,
+    activeWdAll,
+    activeWdAcc,
+    todayPending,
+    todayIssue,
+    todayAccepted,
+    todayRejected,
+  ] = await Promise.all([
+    safeCountDeposits((q) => q.in("status", [...PENDING_DEPOSIT_STATUSES])),
+    safeCountDeposits((q) => q.in("status", [...ISSUE_DEPOSIT_STATUSES])),
+    (async () => {
+      try {
+        const { count, error } = await supabaseAdmin
+          .from("withdrawals")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "diproses");
+        return error ? 0 : count ?? 0;
+      } catch {
+        return 0;
+      }
+    })(),
+    (async () => {
+      try {
+        const { count, error } = await supabaseAdmin
+          .from("withdrawals")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "diproses")
+          .gt("amount", AUTO_DISBURSE_MAX_AMOUNT);
+        return error ? 0 : count ?? 0;
+      } catch {
+        return 0;
+      }
+    })(),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...PENDING_DEPOSIT_STATUSES])
+        .gte("created_at", today.startIso)
+        .lt("created_at", today.endIso)
+    ),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...ISSUE_DEPOSIT_STATUSES])
+        .gte("updated_at", today.startIso)
+        .lt("updated_at", today.endIso)
+    ),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...ACCEPTED_DEPOSIT_STATUSES])
+        .gte("checked_at", today.startIso)
+        .lt("checked_at", today.endIso)
+    ),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...REJECTED_DEPOSIT_STATUSES])
+        .gte("checked_at", today.startIso)
+        .lt("checked_at", today.endIso)
+    ),
+  ]);
+
+  return [
+    `🚦 <b>Status Antrean (${escapeHtml(today.label)})</b>`,
+    ``,
+    `<b>Hari Ini:</b>`,
+    `• Dicek: <b>${todayPending}</b>`,
+    `• Butuh Tindakan: <b>${todayIssue}</b>`,
+    `• Diterima: <b>${todayAccepted}</b>`,
+    `• Ditolak: <b>${todayRejected}</b>`,
+    ``,
+    `<b>Total Antrean Aktif Saat Ini:</b>`,
+    `• Setoran Dicek: <b>${activePending}</b>`,
+    `• Setoran Butuh Tindakan: <b>${activeIssue}</b>`,
+    `• WD Diproses: <b>${activeWdAll}</b> (Butuh ACC &gt;Rp10rb: <b>${activeWdAcc}</b>)`,
+    `🔗 ${SITE_BASE_URL}/admin/deposits`,
+  ].join("\n");
+}
+
+export async function buildAdminPendingWdText(): Promise<string> {
+  const [totalCountRes, rowsRes] = await Promise.all([
+    (async () => {
+      try {
+        const { count, error } = await supabaseAdmin
+          .from("withdrawals")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "diproses");
+        return error ? 0 : count ?? 0;
+      } catch {
+        return 0;
+      }
+    })(),
+    supabaseAdmin
+      .from("withdrawals")
+      .select("id, amount, net_amount, tax_fee, account_number, account_name, dana_response_code, created_at")
+      .eq("status", "diproses")
+      .order("created_at", { ascending: true })
+      .limit(10),
+  ]);
+
+  const rows = rowsRes.error ? [] : rowsRes.data || [];
+  if (rows.length === 0) {
+    return `📭 Tidak ada penarikan (WD) yang menunggu persetujuan admin saat ini.`;
+  }
+
+  const lines = rows.map((w, idx) => {
+    const shortId = escapeHtml(String(w.id).slice(0, 8));
+    const amt = Number(w.amount) || 0;
+    const net = Math.max(0, Number(w.net_amount) || amt - (Number(w.tax_fee) || 0));
+    const maskedPhone = escapeHtml(maskPhone(w.account_number));
+    const owner = escapeHtml(w.account_name || "-");
+    const code = String(w.dana_response_code || "");
+    let flag = "⏳ Menunggu ACC";
+    if (amt > AUTO_DISBURSE_MAX_AMOUNT) {
+      flag = "⏳ Butuh ACC (&gt;Rp10rb)";
+    } else if (code === "MDA_INSUFFICIENT" || code === "4033814") {
+      flag = "⚠️ Saldo MDA kurang";
+    } else if (code && code !== "WAIT_ADMIN_APPROVAL") {
+      flag = "🔄 Cek Reconcile";
+    }
+
+    return (
+      `${idx + 1}. #<code>${shortId}</code> • <b>${formatRupiah(amt)}</b> (net ${formatRupiah(
+        net
+      )})\n` +
+      `   DANA ${maskedPhone} a/n ${owner} • ${flag} • ${formatWib(w.created_at)}`
+    );
+  });
+
+  return [
+    `🏧 <b>WD Menunggu Admin (${totalCountRes} total, tampil ${rows.length} terlama)</b>`,
+    ...lines,
+    ``,
+    `<i>Lihat saja — aksi ACC/Tolak lewat dashboard:</i> ${SITE_BASE_URL}/admin/transactions`,
+  ].join("\n");
+}
+
 function getWdStatusBadge(status: unknown, amount: number): string {
   const st = String(status || "").toLowerCase();
   if (st === "berhasil") return "✅ Cair otomatis";

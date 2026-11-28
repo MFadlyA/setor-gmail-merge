@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/lib/supabase/admin";
+import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { checkRateLimitByKey } from "@/lib/security/rate-limiter";
 import {
   isAcceptedDepositStatus,
@@ -6,14 +6,22 @@ import {
   isPendingDepositStatus,
   isRejectedDepositStatus,
 } from "@/lib/mock-data";
-import { isAdminChat, sendBotMessage } from "./api";
-import { buildAdminSaldoText, buildDaySummary, buildPendingDepositsText } from "./admin";
+import { getAdminChatId, isAdminChat, sendAdminMessage, sendBotMessage } from "./api";
+import {
+  buildAdminAntreanText,
+  buildAdminPendingWdText,
+  buildAdminSaldoText,
+  buildDaySummary,
+  buildPendingDepositsText,
+} from "./admin";
 import { answerFreeText, buildFaqText } from "./faq";
 import {
+  depositIssueHint,
   depositStatusLabel,
   escapeHtml,
   formatRupiah,
   formatWib,
+  maskPhone,
   wibDayRange,
 } from "./format";
 import { findProfileByChatId, issueLinkCode, unlinkChat } from "./link";
@@ -35,6 +43,9 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
       `<b>Perintah Akun:</b>`,
       `/status — ringkasan setoran &amp; saldo`,
       `/saldo — saldo &amp; minimal penarikan`,
+      `/riwayat — 5 setoran/penarikan terakhir`,
+      `/wd — info &amp; status penarikan saldo`,
+      `/lapor &lt;pesan&gt; — kirim laporan ke Admin`,
       `/faq — tanya jawab &amp; rules`,
       `/unlink — putuskan akun website`
     );
@@ -51,6 +62,8 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
       ``,
       `<b>Perintah Admin:</b>`,
       `/setoran — lihat antrean setoran pending`,
+      `/wd — lihat WD menunggu persetujuan admin`,
+      `/antrean — hitungan antrean &amp; status hari ini`,
       `/saldo — saldo MDA &amp; statistik WD hari ini`,
       `/hariini — ringkasan hari ini`
     );
@@ -64,6 +77,13 @@ function wdStatusShort(status?: string | null): string {
   if (st === "berhasil") return "Berhasil";
   if (st === "ditolak") return "Ditolak";
   return "Diproses";
+}
+
+function sanitizeReportBody(raw: string): string {
+  return raw
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .trim()
+    .slice(0, 1500);
 }
 
 export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
@@ -182,8 +202,10 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
       const recentLines = deposits.slice(0, 5).map((d) => {
         const label = depositStatusLabel(d.status);
+        const hint = depositIssueHint(d.status);
         const ts = formatWib(d.updated_at || d.created_at);
-        return `• <code>${escapeHtml(d.gmail)}</code> — ${label} (${ts})`;
+        const hintSuffix = hint ? ` — <i>${escapeHtml(hint)}</i>` : "";
+        return `• <code>${escapeHtml(d.gmail)}</code> — <b>${label}</b>${hintSuffix} (${ts})`;
       });
 
       const balance = Number(walletRes.data?.balance) || 0;
@@ -208,6 +230,154 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       }
 
       await sendBotMessage(chatId, lines.join("\n"));
+      return;
+    }
+
+    if (cmd === "/riwayat") {
+      if (!profile) {
+        await sendBotMessage(
+          chatId,
+          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
+        );
+        return;
+      }
+
+      const [depRes, wdRes] = await Promise.all([
+        supabaseAdmin
+          .from("deposits")
+          .select("gmail, amount, status, created_at")
+          .eq("user_id", profile.id)
+          .order("created_at", { ascending: false })
+          .limit(5),
+        supabaseAdmin
+          .from("withdrawals")
+          .select("id, amount, account_number, status, created_at")
+          .eq("user_id", profile.id)
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ]);
+
+      type HistoryItem = { ts: number; line: string };
+      const combined: HistoryItem[] = [];
+
+      for (const d of depRes.error ? [] : depRes.data || []) {
+        const ts = Date.parse(String(d.created_at || "")) || 0;
+        const label = depositStatusLabel(d.status);
+        combined.push({
+          ts,
+          line: `📥 Setor <code>${escapeHtml(d.gmail)}</code> • ${formatRupiah(
+            Number(d.amount) || 0
+          )} — <b>${label}</b> (${formatWib(d.created_at)})`,
+        });
+      }
+
+      for (const w of wdRes.error ? [] : wdRes.data || []) {
+        const ts = Date.parse(String(w.created_at || "")) || 0;
+        combined.push({
+          ts,
+          line: `💸 WD DANA ${escapeHtml(maskPhone(w.account_number))} • ${formatRupiah(
+            Number(w.amount) || 0
+          )} — <b>${wdStatusShort(w.status)}</b> (${formatWib(w.created_at)})`,
+        });
+      }
+
+      combined.sort((a, b) => b.ts - a.ts);
+      const top5 = combined.slice(0, 5);
+
+      if (top5.length === 0) {
+        await sendBotMessage(
+          chatId,
+          `📭 Belum ada riwayat setoran maupun penarikan untuk akun <b>${escapeHtml(profile.name)}</b>.`
+        );
+        return;
+      }
+
+      await sendBotMessage(
+        chatId,
+        [
+          `🕘 <b>5 Riwayat Terakhir (${escapeHtml(profile.name)})</b>`,
+          ...top5.map((it) => `• ${it.line}`),
+          ``,
+          `Detail lengkap: ${SITE_BASE_URL}/riwayat`,
+        ].join("\n")
+      );
+      return;
+    }
+
+    if (cmd === "/lapor") {
+      if (!profile) {
+        await sendBotMessage(
+          chatId,
+          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
+        );
+        return;
+      }
+
+      const rawArg = text.replace(/^\/lapor(?:@[a-z0-9_]+)?\s*/i, "");
+      const messageBody = sanitizeReportBody(rawArg);
+
+      if (!messageBody || messageBody.length < 5) {
+        await sendBotMessage(
+          chatId,
+          `📝 <b>Cara Kirim Laporan</b>\n` +
+            `Ketik: <code>/lapor pesan kendala kamu</code>\n` +
+            `Contoh: <code>/lapor WD saya #1a2b3c4d belum masuk sejak pagi</code>\n\n` +
+            `Jika perlu melampirkan foto bukti, gunakan ${SITE_BASE_URL}/laporan.`
+        );
+        return;
+      }
+
+      const reportRate = checkRateLimitByKey(`tg_lapor:${profile.id}`, {
+        maxRequests: 3,
+        windowMs: 10 * 60_000,
+      });
+      if (!reportRate.success) {
+        await sendBotMessage(
+          chatId,
+          `⏳ Batas pengiriman laporan tercapai. Silakan tunggu beberapa menit sebelum mengirim laporan baru.`
+        );
+        return;
+      }
+
+      const { data: profDetail } = await supabaseAdmin
+        .from("profiles")
+        .select("email")
+        .eq("id", profile.id)
+        .maybeSingle();
+
+      const userEmail = profDetail?.email ? String(profDetail.email) : "-";
+      const reportHtml = [
+        `📋 <b>Laporan Baru via Bot Telegram</b>`,
+        `👤 <b>Nama:</b> ${escapeHtml(profile.name)}`,
+        `📧 <b>Email:</b> <code>${escapeHtml(userEmail)}</code>`,
+        `🆔 <b>UID:</b> <code>${escapeHtml(profile.id)}</code>`,
+        `⏰ <b>Waktu:</b> ${formatWib(new Date().toISOString())}`,
+        ``,
+        `📝 <b>Pesan:</b>`,
+        escapeHtml(messageBody),
+      ].join("\n");
+
+      let delivered = false;
+      if (getAdminChatId()) {
+        delivered = await sendAdminMessage(reportHtml);
+      } else {
+        const fallbackReportChat = readServerEnv("TELEGRAM_CHAT_ID");
+        if (fallbackReportChat) {
+          delivered = await sendBotMessage(fallbackReportChat, reportHtml);
+        }
+      }
+
+      if (delivered) {
+        await sendBotMessage(
+          chatId,
+          `✅ <b>Laporan terkirim!</b>\nPesan kamu sudah diteruskan ke Admin. Jika perlu melampirkan foto/bukti, gunakan ${SITE_BASE_URL}/laporan.`
+        );
+      } else {
+        await sendBotMessage(
+          chatId,
+          `⚠️ Layanan laporan bot sedang belum tersedia. Silakan kirim laporan melalui ${SITE_BASE_URL}/laporan.`
+        );
+      }
       return;
     }
 
@@ -254,6 +424,72 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       return;
     }
 
+    if (cmd === "/wd") {
+      if (admin) {
+        const html = await buildAdminPendingWdText();
+        await sendBotMessage(chatId, html);
+        return;
+      }
+
+      if (!profile) {
+        await sendBotMessage(
+          chatId,
+          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
+        );
+        return;
+      }
+
+      const [{ config }, walletRes, wdRes] = await Promise.all([
+        loadSiteConfigForBot(),
+        supabaseAdmin
+          .from("wallets")
+          .select("balance, minimum_withdrawal")
+          .eq("user_id", profile.id)
+          .maybeSingle(),
+        supabaseAdmin
+          .from("withdrawals")
+          .select("id, amount, net_amount, account_number, status, created_at")
+          .eq("user_id", profile.id)
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ]);
+
+      const balance = Number(walletRes.data?.balance) || 0;
+      const cmsMin = Number(config.min_withdrawal);
+      const effectiveMin =
+        Number.isFinite(cmsMin) && cmsMin >= 1000
+          ? Math.floor(cmsMin)
+          : Math.max(1000, Number(walletRes.data?.minimum_withdrawal) || 5000);
+
+      const wds = wdRes.error ? [] : wdRes.data || [];
+      const wdLines =
+        wds.length > 0
+          ? wds.map(
+              (w) =>
+                `• #<code>${escapeHtml(String(w.id).slice(0, 8))}</code> • ${formatRupiah(
+                  Number(w.amount) || 0
+                )} → DANA ${escapeHtml(maskPhone(w.account_number))} — <b>${wdStatusShort(
+                  w.status
+                )}</b> (${formatWib(w.created_at)})`
+            )
+          : [`• Belum ada riwayat penarikan.`];
+
+      await sendBotMessage(
+        chatId,
+        [
+          `💸 <b>Status Penarikan Saldo (${escapeHtml(profile.name)})</b>`,
+          `• Saldo tersedia: <b>${formatRupiah(balance)}</b>`,
+          `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>`,
+          ``,
+          `<b>Penarikan Terakhir:</b>`,
+          ...wdLines,
+          ``,
+          `Ajukan penarikan di ${SITE_BASE_URL}/profil.`,
+        ].join("\n")
+      );
+      return;
+    }
+
     if (cmd === "/faq") {
       const { config } = await loadSiteConfigForBot();
       await sendBotMessage(chatId, buildFaqText(config));
@@ -284,6 +520,16 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         return;
       }
       const html = await buildPendingDepositsText();
+      await sendBotMessage(chatId, html);
+      return;
+    }
+
+    if (cmd === "/antrean") {
+      if (!admin) {
+        await sendBotMessage(chatId, `⛔ Perintah ini tidak diizinkan.`);
+        return;
+      }
+      const html = await buildAdminAntreanText();
       await sendBotMessage(chatId, html);
       return;
     }

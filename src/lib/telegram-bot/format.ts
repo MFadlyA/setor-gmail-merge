@@ -82,6 +82,15 @@ export function depositStatusLabel(status?: string | null): string {
   return "Dicek";
 }
 
+export function depositIssueHint(status?: string | null): string | null {
+  if (!isIssueDepositStatus(status)) return null;
+  const s = String(status || "").toLowerCase().trim();
+  if (s === "need_2fa") return "butuh 2FA — lengkapi di web";
+  if (s === "need_phone_verify") return "butuh verifikasi nomor HP — cek di web";
+  if (s === "captcha_checkpoint") return "terkena captcha/checkpoint — cek di web";
+  return "perlu dicek ulang di web";
+}
+
 export function categoryLabel(categoryId?: string | null): string {
   const c = String(categoryId || "").toLowerCase().trim();
   if (c === "good") return "Gmail Fresh";
