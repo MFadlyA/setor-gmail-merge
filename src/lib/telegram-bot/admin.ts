@@ -6,7 +6,16 @@ import {
   PENDING_DEPOSIT_STATUSES,
   REJECTED_DEPOSIT_STATUSES,
 } from "@/lib/mock-data";
-import { getAdminChatId, runInBackground, sendAdminMessage } from "./api";
+import {
+  getAdminChatId,
+  type InlineKeyboardMarkup,
+  runInBackground,
+  sendAdminMessage,
+} from "./api";
+import {
+  buildSingleDepositAdminMarkup,
+  buildSingleWdAdminMarkup,
+} from "./admin-actions";
 import {
   categoryLabel,
   escapeHtml,
@@ -239,7 +248,10 @@ export async function buildAdminSaldoText(): Promise<string> {
   ].join("\n");
 }
 
-export async function buildPendingDepositsText(): Promise<string> {
+export async function buildPendingDepositsInteractive(): Promise<{
+  html: string;
+  markup?: InlineKeyboardMarkup;
+}> {
   const [totalPending, rowsRes] = await Promise.all([
     safeCountDeposits((q) => q.in("status", [...PENDING_DEPOSIT_STATUSES])),
     supabaseAdmin
@@ -252,7 +264,7 @@ export async function buildPendingDepositsText(): Promise<string> {
 
   const rows = rowsRes.error ? [] : rowsRes.data || [];
   if (rows.length === 0) {
-    return `📭 Tidak ada setoran pending dalam antrean saat ini.`;
+    return { html: `📭 Tidak ada setoran pending dalam antrean saat ini.` };
   }
 
   const lines = rows.map((d, idx) => {
@@ -263,12 +275,25 @@ export async function buildPendingDepositsText(): Promise<string> {
     return `${idx + 1}. <code>${gmail}</code> • ${cat} • ${amt} • ${time}`;
   });
 
-  return [
-    `📥 <b>Antrean Setoran Pending (${totalPending} total, tampil ${rows.length} terlama)</b>`,
-    ...lines,
-    ``,
-    `<i>Lihat saja — aksi Terima/Tolak lewat dashboard:</i> ${SITE_BASE_URL}/admin/deposits`,
-  ].join("\n");
+  const keyboardRows: InlineKeyboardMarkup["inline_keyboard"] = rows.map((d, idx) => [
+    { text: `✅ #${idx + 1} Terima`, callback_data: `a:d1:a:${d.id}` },
+    { text: `❌ #${idx + 1} Tolak`, callback_data: `a:d1:r:${d.id}` },
+  ]);
+
+  return {
+    html: [
+      `📥 <b>Antrean Setoran Pending (${totalPending} total, tampil ${rows.length} terlama)</b>`,
+      ...lines,
+      ``,
+      `<i>Pilih aksi di bawah (meminta konfirmasi ketukan ke-2):</i>`,
+    ].join("\n"),
+    markup: { inline_keyboard: keyboardRows },
+  };
+}
+
+export async function buildPendingDepositsText(): Promise<string> {
+  const res = await buildPendingDepositsInteractive();
+  return res.html;
 }
 
 export async function buildAdminAntreanText(): Promise<string> {
@@ -352,7 +377,10 @@ export async function buildAdminAntreanText(): Promise<string> {
   ].join("\n");
 }
 
-export async function buildAdminPendingWdText(): Promise<string> {
+export async function buildAdminPendingWdInteractive(): Promise<{
+  html: string;
+  markup?: InlineKeyboardMarkup;
+}> {
   const [totalCountRes, rowsRes] = await Promise.all([
     (async () => {
       try {
@@ -375,7 +403,9 @@ export async function buildAdminPendingWdText(): Promise<string> {
 
   const rows = rowsRes.error ? [] : rowsRes.data || [];
   if (rows.length === 0) {
-    return `📭 Tidak ada penarikan (WD) yang menunggu persetujuan admin saat ini.`;
+    return {
+      html: `📭 Tidak ada penarikan (WD) yang menunggu persetujuan admin saat ini.`,
+    };
   }
 
   const lines = rows.map((w, idx) => {
@@ -402,12 +432,25 @@ export async function buildAdminPendingWdText(): Promise<string> {
     );
   });
 
-  return [
-    `🏧 <b>WD Menunggu Admin (${totalCountRes} total, tampil ${rows.length} terlama)</b>`,
-    ...lines,
-    ``,
-    `<i>Lihat saja — aksi ACC/Tolak lewat dashboard:</i> ${SITE_BASE_URL}/admin/transactions`,
-  ].join("\n");
+  const keyboardRows: InlineKeyboardMarkup["inline_keyboard"] = rows.map((w, idx) => [
+    { text: `✅ #${idx + 1} ACC`, callback_data: `a:w1:a:${w.id}` },
+    { text: `❌ #${idx + 1} Tolak`, callback_data: `a:w1:r:${w.id}` },
+  ]);
+
+  return {
+    html: [
+      `🏧 <b>WD Menunggu Admin (${totalCountRes} total, tampil ${rows.length} terlama)</b>`,
+      ...lines,
+      ``,
+      `<i>Pilih aksi di bawah (meminta konfirmasi ketukan ke-2):</i>`,
+    ].join("\n"),
+    markup: { inline_keyboard: keyboardRows },
+  };
+}
+
+export async function buildAdminPendingWdText(): Promise<string> {
+  const res = await buildAdminPendingWdInteractive();
+  return res.html;
 }
 
 function getWdStatusBadge(status: unknown, amount: number): string {
@@ -459,7 +502,8 @@ export async function runTelegramCronTasksSafe(): Promise<void> {
           await sendAdminMessage(
             `📥 <b>Setoran baru</b>\n<code>${escapeHtml(d.gmail)}</code> • ${escapeHtml(
               categoryLabel(d.category_id)
-            )} • ${formatRupiah(Number(d.amount) || 0)} • ${formatWib(d.created_at)}`
+            )} • ${formatRupiah(Number(d.amount) || 0)} • ${formatWib(d.created_at)}`,
+            buildSingleDepositAdminMarkup(String(d.id))
           );
         }
       } else {
@@ -498,10 +542,12 @@ export async function runTelegramCronTasksSafe(): Promise<void> {
           const amt = Number(w.amount) || 0;
           const badge = getWdStatusBadge(w.status, amt);
           const shortId = escapeHtml(String(w.id).slice(0, 8));
+          const isPendingWd = String(w.status || "").toLowerCase() === "diproses";
           await sendAdminMessage(
             `🏧 <b>WD baru</b> ${formatRupiah(amt)} ke DANA ${escapeHtml(
               maskPhone(w.account_number)
-            )} • status: ${badge} • #${shortId}`
+            )} • status: ${badge} • #${shortId}`,
+            isPendingWd ? buildSingleWdAdminMarkup(String(w.id)) : undefined
           );
         }
       } else {

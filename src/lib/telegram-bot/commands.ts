@@ -28,11 +28,19 @@ import {
 } from "./api";
 import {
   buildAdminAntreanText,
-  buildAdminPendingWdText,
+  buildAdminPendingWdInteractive,
   buildAdminSaldoText,
   buildDaySummary,
-  buildPendingDepositsText,
+  buildPendingDepositsInteractive,
 } from "./admin";
+import {
+  adminBotProcessWithdrawal,
+  adminBotUpdateDepositStatus,
+  buildDepositConfirmationPrompt,
+  buildWdConfirmationPrompt,
+  renderSingleDepositCard,
+  renderSingleWdCard,
+} from "./admin-actions";
 import { answerFreeText, buildFaqText } from "./faq";
 import {
   categoryLabel,
@@ -603,6 +611,129 @@ async function handleCallbackQuery(
     return;
   }
 
+  // Admin interactive two-tap actions (`a:*`) — strictly gated to private admin chat
+  if (data.startsWith("a:")) {
+    if (!isAdminChat(chatId, chat.type)) {
+      // Silently ignore callback queries from non-admin chats (Spec Bagian 1 #1)
+      await answerCallbackQuery(cbId);
+      return;
+    }
+
+    if (data === "a:d0:list") {
+      await answerCallbackQuery(cbId, "Aksi dibatalkan");
+      const view = await buildPendingDepositsInteractive();
+      if (messageId) await editBotMessage(chatId, messageId, view.html, view.markup);
+      else await sendBotMessageWithMarkup(chatId, view.html, view.markup);
+      return;
+    }
+
+    if (data.startsWith("a:ds0:")) {
+      const depId = data.slice("a:ds0:".length);
+      await answerCallbackQuery(cbId, "Aksi dibatalkan");
+      const card = await renderSingleDepositCard(depId);
+      if (card && messageId) {
+        await editBotMessage(chatId, messageId, card.html, card.markup);
+      }
+      return;
+    }
+
+    if (data === "a:w0:list") {
+      await answerCallbackQuery(cbId, "Aksi dibatalkan");
+      const view = await buildAdminPendingWdInteractive();
+      if (messageId) await editBotMessage(chatId, messageId, view.html, view.markup);
+      else await sendBotMessageWithMarkup(chatId, view.html, view.markup);
+      return;
+    }
+
+    if (data.startsWith("a:ws0:")) {
+      const wdId = data.slice("a:ws0:".length);
+      await answerCallbackQuery(cbId, "Aksi dibatalkan");
+      const card = await renderSingleWdCard(wdId);
+      if (card && messageId) {
+        await editBotMessage(chatId, messageId, card.html, card.markup);
+      }
+      return;
+    }
+
+    if (data.startsWith("a:d1:") || data.startsWith("a:ds1:")) {
+      const isSingle = data.startsWith("a:ds1:");
+      const rest = data.slice(isSingle ? "a:ds1:".length : "a:d1:".length);
+      const actCode = rest.slice(0, 1);
+      const depId = rest.slice(2);
+      const action = actCode === "a" ? "accept" : "reject";
+      await answerCallbackQuery(cbId, "Konfirmasi diperlukan");
+      const prompt = await buildDepositConfirmationPrompt(
+        depId,
+        action,
+        isSingle ? "single" : "list"
+      );
+      if (messageId) await editBotMessage(chatId, messageId, prompt.html, prompt.markup);
+      else await sendBotMessageWithMarkup(chatId, prompt.html, prompt.markup);
+      return;
+    }
+
+    if (data.startsWith("a:d2:")) {
+      const rest = data.slice("a:d2:".length);
+      const actCode = rest.slice(0, 1);
+      const depId = rest.slice(2);
+      const action = actCode === "a" ? "accept" : "reject";
+      await answerCallbackQuery(cbId, "Memproses setoran...");
+      const res = await adminBotUpdateDepositStatus({
+        depositId: depId,
+        action,
+        adminChatId: chatId,
+      });
+      const nextMarkup: InlineKeyboardMarkup = {
+        inline_keyboard: [[{ text: "🔄 Kembali ke Antrean /setoran", callback_data: "a:d0:list" }]],
+      };
+      if (messageId) await editBotMessage(chatId, messageId, res.html, nextMarkup);
+      else await sendBotMessageWithMarkup(chatId, res.html, nextMarkup);
+      return;
+    }
+
+    if (data.startsWith("a:w1:") || data.startsWith("a:ws1:")) {
+      const isSingle = data.startsWith("a:ws1:");
+      const rest = data.slice(isSingle ? "a:ws1:".length : "a:w1:".length);
+      const actCode = rest.slice(0, 1);
+      const wdId = rest.slice(2);
+      const action = actCode === "a" ? "approve" : "reject";
+      await answerCallbackQuery(cbId, "Konfirmasi diperlukan");
+      const prompt = await buildWdConfirmationPrompt(
+        wdId,
+        action,
+        isSingle ? "single" : "list"
+      );
+      if (messageId) await editBotMessage(chatId, messageId, prompt.html, prompt.markup);
+      else await sendBotMessageWithMarkup(chatId, prompt.html, prompt.markup);
+      return;
+    }
+
+    if (data.startsWith("a:w2:")) {
+      const rest = data.slice("a:w2:".length);
+      const actCode = rest.slice(0, 1);
+      const wdId = rest.slice(2);
+      const action = actCode === "a" ? "approve" : "reject";
+      await answerCallbackQuery(cbId, "Memproses penarikan...");
+      if (messageId) {
+        await editBotMessage(chatId, messageId, `⏳ Memproses aksi admin untuk WD #<code>${escapeHtml(wdId.slice(0, 8))}</code>...`);
+      }
+      const res = await adminBotProcessWithdrawal({
+        withdrawalId: wdId,
+        action,
+        adminChatId: chatId,
+      });
+      const nextMarkup: InlineKeyboardMarkup = {
+        inline_keyboard: [[{ text: "🔄 Kembali ke Antrean /wd", callback_data: "a:w0:list" }]],
+      };
+      if (messageId) await editBotMessage(chatId, messageId, res.html, nextMarkup);
+      else await sendBotMessageWithMarkup(chatId, res.html, nextMarkup);
+      return;
+    }
+
+    await answerCallbackQuery(cbId);
+    return;
+  }
+
   if (data === "u:cancel") {
     await clearChatSession(chatId);
     await answerCallbackQuery(cbId, "Dibatalkan");
@@ -1110,8 +1241,8 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
     if (cmd === "/wd" || cmd === "/tarik") {
       if (cmd === "/wd" && admin) {
-        const html = await buildAdminPendingWdText();
-        await sendBotMessage(chatId, html);
+        const view = await buildAdminPendingWdInteractive();
+        await sendBotMessageWithMarkup(chatId, view.html, view.markup);
         return;
       }
 
@@ -1154,8 +1285,8 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         await sendBotMessage(chatId, `⛔ Perintah ini tidak diizinkan.`);
         return;
       }
-      const html = await buildPendingDepositsText();
-      await sendBotMessage(chatId, html);
+      const view = await buildPendingDepositsInteractive();
+      await sendBotMessageWithMarkup(chatId, view.html, view.markup);
       return;
     }
 
