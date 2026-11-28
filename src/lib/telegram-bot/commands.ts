@@ -1003,7 +1003,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         ["saldo", "Cek saldo dan penarikan"], ["riwayat", "Riwayat setoran kamu"],
         ["status", "Status setoran dan penarikan terakhir"], ["wd", "Tarik saldo ke DANA"],
         ["harga", "Lihat harga dan cara penarikan"], ["lapor", "Lapor masalah"],
-        ["faq", "Harga dan cara pakai"], ["unlink", "Putuskan akun Telegram"],
+        ["faq", "Harga dan cara pakai"],
       ].map(([command, description]) => ({ command, description }));
       const [list, menu] = await Promise.all([
         tgApi("setMyCommands", { commands, scope: { type: "all_private_chats" } }),
