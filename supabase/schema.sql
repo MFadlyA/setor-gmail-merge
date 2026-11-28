@@ -173,6 +173,14 @@ CREATE TABLE IF NOT EXISTS public.telegram_link_codes (
 CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_chat ON public.telegram_link_codes (chat_id);
 CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_expires ON public.telegram_link_codes (expires_at);
 
+CREATE TABLE IF NOT EXISTS public.telegram_bot_sessions (
+  chat_id text PRIMARY KEY,
+  state jsonb NOT NULL,
+  expires_at timestamp with time zone NOT NULL,
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now())
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_bot_sessions_expires ON public.telegram_bot_sessions (expires_at);
+
 -- ------------------------------------------------------------------------------
 -- 12. TABEL: REFERRAL MISSIONS, REFERRALS & BONUS HISTORY (OPTIONAL SUPPORT)
 -- ------------------------------------------------------------------------------
@@ -340,6 +348,8 @@ ALTER TABLE public.setor_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.telegram_link_codes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.telegram_link_codes FROM anon, authenticated;
+ALTER TABLE public.telegram_bot_sessions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.telegram_bot_sessions FROM anon, authenticated;
 ALTER TABLE public.email_checker_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.referral_missions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.referrals ENABLE ROW LEVEL SECURITY;

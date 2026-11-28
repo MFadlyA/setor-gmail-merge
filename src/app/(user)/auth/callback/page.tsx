@@ -11,7 +11,7 @@ function CallbackHandler() {
   const router = useRouter();
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [statusText, setStatusText] = React.useState<string>(
-    "Menghubungkan akun Google..."
+    "Menyinkronkan sesi masuk..."
   );
   const [isAdminDetected, setIsAdminDetected] = React.useState(false);
 

@@ -118,6 +118,6 @@ Bot `@WinterSetorGmailBot` melayani notifikasi dan query baca-saja untuk user & 
   - Variable `TELEGRAM_ADMIN_CHAT_ID` (`6607965919`)
 - **Daftarkan Webhook Telegram (jalankan sekali):**
   ```bash
-  curl -sS "https://api.telegram.org/bot<TOKEN>/setWebhook" -d "url=https://www.setorgmail.com/api/telegram/webhook" -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>" -d 'allowed_updates=["message"]'
+  curl -sS "https://api.telegram.org/bot<TOKEN>/setWebhook" -d "url=https://www.setorgmail.com/api/telegram/webhook" -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>" -d 'allowed_updates=["message","callback_query"]'
   ```
 - **Catatan Operasional:** Notifikasi ringkasan/aktivitas admin (pengelompokan anti-spam >3 item dalam 10 menit, cek MDA rendah, antrean >20, ringkasan harian 07:00 WIB) berjalan lewat cron `*/5` di Worker production (latensi ≤ 5 menit). Worker staging tidak memiliki cron trigger (`triggers.crons: []`).

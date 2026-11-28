@@ -1,12 +1,31 @@
 import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { checkRateLimitByKey } from "@/lib/security/rate-limiter";
 import {
+  isValidStrictGmail,
+  MAX_INSTANT_WITHDRAWAL,
+  validateEWalletNumber,
+  validateWithdrawalAmount,
+} from "@/lib/security";
+import { isDanaConfigured } from "@/lib/dana/client";
+import { AUTO_DISBURSE_MAX_AMOUNT, inquireDanaAccount } from "@/lib/dana/disbursement";
+import { executeUserWithdrawal } from "@/lib/dana/execute-withdrawal";
+import {
   isAcceptedDepositStatus,
   isIssueDepositStatus,
   isPendingDepositStatus,
   isRejectedDepositStatus,
 } from "@/lib/mock-data";
-import { getAdminChatId, isAdminChat, sendAdminMessage, sendBotMessage } from "./api";
+import {
+  answerCallbackQuery,
+  deleteBotMessage,
+  editBotMessage,
+  getAdminChatId,
+  type InlineKeyboardMarkup,
+  isAdminChat,
+  sendAdminMessage,
+  sendBotMessage,
+  sendBotMessageWithMarkup,
+} from "./api";
 import {
   buildAdminAntreanText,
   buildAdminPendingWdText,
@@ -16,6 +35,7 @@ import {
 } from "./admin";
 import { answerFreeText, buildFaqText } from "./faq";
 import {
+  categoryLabel,
   depositIssueHint,
   depositStatusLabel,
   escapeHtml,
@@ -24,15 +44,25 @@ import {
   maskPhone,
   wibDayRange,
 } from "./format";
-import { findProfileByChatId, issueLinkCode, unlinkChat } from "./link";
+import { findProfileByChatId, issueLinkCode, type LinkedTelegramProfile, unlinkChat } from "./link";
 import { SITE_BASE_URL } from "./public";
+import { clearChatSession, getChatSession, setChatSession } from "./sessions";
 import { loadSiteConfigForBot } from "./site-config";
 
 interface TelegramUpdateShape {
   update_id?: number;
   message?: {
+    message_id?: number;
     chat?: { id?: number | string; type?: string };
     text?: string;
+  };
+  callback_query?: {
+    id?: string;
+    data?: string;
+    message?: {
+      message_id?: number;
+      chat?: { id?: number | string; type?: string };
+    };
   };
 }
 
@@ -41,10 +71,11 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
   if (isLinked) {
     lines.push(
       `<b>Perintah Akun:</b>`,
+      `/setor — setor akun Gmail via Mini App aman`,
+      `/wd — tarik saldo ke DANA`,
       `/status — ringkasan setoran &amp; saldo`,
       `/saldo — saldo &amp; minimal penarikan`,
       `/riwayat — 5 setoran/penarikan terakhir`,
-      `/wd — info &amp; status penarikan saldo`,
       `/lapor &lt;pesan&gt; — kirim laporan ke Admin`,
       `/faq — tanya jawab &amp; rules`,
       `/unlink — putuskan akun website`
@@ -86,9 +117,639 @@ function sanitizeReportBody(raw: string): string {
     .slice(0, 1500);
 }
 
+function miniAppSetorMarkup(url = `${SITE_BASE_URL}/telegram/setor`): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [[{ text: "🔐 Buka Mini App Setor Aman", web_app: { url } }]],
+  };
+}
+
+/**
+ * Detects if a user accidentally pasted a password, credential combo (`email@gmail.com:pass`),
+ * or 2FA secret directly in the Telegram chat so the bot can immediately delete the message.
+ */
+function looksLikePastedPasswordOrSecret(rawText: string, inSetorEmailMode: boolean): boolean {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    // Combo patterns: `user@gmail.com:password`, `user@gmail.com|password`, `user@gmail.com password`
+    if (/^[a-z0-9._%+-]+@gmail\.com\s*[:|;]\s*\S+/i.test(line)) {
+      return true;
+    }
+    const wsParts = line.split(/\s+/);
+    if (
+      wsParts.length >= 2 &&
+      /^[a-z0-9._%+-]+@gmail\.com$/i.test(wsParts[0]) &&
+      !wsParts[1].toLowerCase().endsWith("@gmail.com")
+    ) {
+      return true;
+    }
+    // Explicit labeled password/secret
+    if (/^(?:password|pass|pw|kata\s*sandi|sandi|2fa|totp|secret)\s*[:=]\s*\S+/i.test(line)) {
+      return true;
+    }
+  }
+
+  // In setor_email wizard, pasting a raw password/2FA token without `@`
+  if (inSetorEmailMode && lines.length === 1 && !lines[0].includes("@")) {
+    const single = lines[0];
+    if (!/^(?:batal|cancel)$/i.test(single) && single.length >= 6 && !/\s/.test(single)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function promptUnlinkedAccount(chatId: string): Promise<void> {
+  await sendBotMessage(
+    chatId,
+    `🔒 Akun kamu belum terhubung.\n` +
+      `• Masuk cepat dengan Telegram di ${SITE_BASE_URL}/login, atau\n` +
+      `• Ketik /start untuk kode hubungkan akun yang sudah ada di ${SITE_BASE_URL}/profil.`
+  );
+}
+
+async function startSetorFlow(chatId: string): Promise<void> {
+  const { config } = await loadSiteConfigForBot();
+  if (config.is_maintenance_mode) {
+    await sendBotMessage(
+      chatId,
+      `⚠️ ${escapeHtml(config.maintenance_message || "Platform sedang dalam pemeliharaan sistem.")}`
+    );
+    return;
+  }
+  if (config.is_setor_active === false) {
+    await sendBotMessage(chatId, `⚠️ Layanan Setor Gmail sedang dinonaktifkan sementara oleh Admin.`);
+    return;
+  }
+
+  await clearChatSession(chatId);
+  const markup: InlineKeyboardMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: `📧 Gmail Fresh (${formatRupiah(config.price_per_gmail)})`,
+          callback_data: "u:setor:cat:good",
+        },
+        {
+          text: `📨 Gmail Lama (${formatRupiah(config.price_bebas)})`,
+          callback_data: "u:setor:cat:bebas",
+        },
+      ],
+      [{ text: "🔐 Buka Form Mini App Langsung", web_app: { url: `${SITE_BASE_URL}/telegram/setor` } }],
+    ],
+  };
+
+  await sendBotMessageWithMarkup(
+    chatId,
+    `📤 <b>Setor Akun Gmail</b>\n` +
+      `Pilih kategori setoran di bawah untuk validasi email dulu, atau buka Mini App secara langsung.\n\n` +
+      `<i>Catatan keamanan: jangan pernah mengirim password di chat. Password &amp; 2FA hanya diisi lewat Mini App.</i>`,
+    markup
+  );
+}
+
+async function handleSetorEmailsInput(
+  chatId: string,
+  categoryId: "good" | "bebas",
+  rawText: string
+): Promise<void> {
+  if (/^(?:batal|cancel)$/i.test(rawText.trim())) {
+    await clearChatSession(chatId);
+    await sendBotMessage(chatId, `✅ Sesi setor dibatalkan.`);
+    return;
+  }
+
+  const tokens = rawText
+    .split(/[\s,;]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (tokens.length === 0) {
+    await sendBotMessage(chatId, `Kirim minimal 1 alamat <code>@gmail.com</code> (atau ketik <b>batal</b>).`);
+    return;
+  }
+
+  if (tokens.length > 10) {
+    await sendBotMessage(chatId, `❌ Maksimal 10 alamat Gmail per pengiriman setoran.`);
+    return;
+  }
+
+  const invalid = tokens.filter((t) => !isValidStrictGmail(t));
+  if (invalid.length > 0) {
+    await sendBotMessage(
+      chatId,
+      `❌ Format Gmail tidak valid: <code>${escapeHtml(invalid[0])}</code>.\nPastikan hanya mengirim alamat <code>@gmail.com</code> yang benar (tanpa password).`
+    );
+    return;
+  }
+
+  const seenNorm = new Set<string>();
+  const uniquePairs: Array<{ raw: string; norm: string }> = [];
+  for (const em of tokens) {
+    const atIdx = em.lastIndexOf("@");
+    const norm = atIdx !== -1 ? `${em.slice(0, atIdx).replace(/\./g, "")}@gmail.com` : em;
+    if (!seenNorm.has(norm)) {
+      seenNorm.add(norm);
+      uniquePairs.push({ raw: em, norm });
+    }
+  }
+
+  const { data: existingRows } = await supabaseAdmin
+    .from("deposits")
+    .select("normalized_gmail")
+    .in(
+      "normalized_gmail",
+      uniquePairs.map((p) => p.norm)
+    );
+
+  const existingSet = new Set(
+    (existingRows || []).map((r) => String(r.normalized_gmail || "").toLowerCase())
+  );
+
+  const availableEmails = uniquePairs
+    .filter((p) => !existingSet.has(p.norm))
+    .map((p) => p.raw);
+
+  if (availableEmails.length === 0) {
+    await sendBotMessage(
+      chatId,
+      `⚠️ Alamat Gmail tersebut sudah pernah disetorkan sebelumnya. Silakan kirim alamat Gmail lain atau ketik <b>batal</b>.`
+    );
+    return;
+  }
+
+  await clearChatSession(chatId);
+  const miniAppUrl = `${SITE_BASE_URL}/telegram/setor?cat=${categoryId}&emails=${encodeURIComponent(
+    availableEmails.join(",")
+  )}`;
+
+  await sendBotMessageWithMarkup(
+    chatId,
+    `✅ <b>${availableEmails.length} Gmail siap disetor</b> (${escapeHtml(
+      categoryLabel(categoryId)
+    )}).\n` +
+      availableEmails.map((e) => `• <code>${escapeHtml(e)}</code>`).join("\n") +
+      `\n\nTekan tombol di bawah untuk mengisi <b>Password &amp; Secret 2FA</b> dengan aman di Mini App:`,
+    miniAppSetorMarkup(miniAppUrl)
+  );
+}
+
+async function startUserWdFlow(chatId: string, profile: LinkedTelegramProfile): Promise<void> {
+  const [{ config }, walletRes, profRes] = await Promise.all([
+    loadSiteConfigForBot(),
+    supabaseAdmin
+      .from("wallets")
+      .select("balance, minimum_withdrawal")
+      .eq("user_id", profile.id)
+      .maybeSingle(),
+    supabaseAdmin
+      .from("profiles")
+      .select("dana_number")
+      .eq("id", profile.id)
+      .maybeSingle(),
+  ]);
+
+  if (config.is_maintenance_mode) {
+    await sendBotMessage(
+      chatId,
+      `⚠️ ${escapeHtml(config.maintenance_message || "Platform sedang dalam pemeliharaan sistem.")}`
+    );
+    return;
+  }
+
+  if (config.is_withdrawal_active === false || config.is_dana_active === false) {
+    await sendBotMessage(
+      chatId,
+      `⚠️ Layanan penarikan saldo DANA sedang dinonaktifkan sementara oleh Admin.`
+    );
+    return;
+  }
+
+  const balance = Number(walletRes.data?.balance) || 0;
+  const cmsMin = Number(config.min_withdrawal);
+  const effectiveMin =
+    Number.isFinite(cmsMin) && cmsMin >= 1000
+      ? Math.floor(cmsMin)
+      : Math.max(1000, Number(walletRes.data?.minimum_withdrawal) || 5000);
+
+  if (balance < effectiveMin) {
+    await clearChatSession(chatId);
+    await sendBotMessage(
+      chatId,
+      `❌ <b>Saldo belum mencukupi untuk penarikan.</b>\n` +
+        `• Saldo tersedia: <b>${formatRupiah(balance)}</b>\n` +
+        `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>`
+    );
+    return;
+  }
+
+  const rawDana = typeof profRes.data?.dana_number === "string" ? profRes.data.dana_number.trim() : "";
+  const validSaved = rawDana ? validateEWalletNumber(rawDana) : { valid: false, cleaned: "" };
+  const savedPhone = validSaved.valid ? validSaved.cleaned : undefined;
+
+  await setChatSession(chatId, { mode: "wd_phone", savedPhone });
+
+  const rows: InlineKeyboardMarkup["inline_keyboard"] = [];
+  if (savedPhone) {
+    rows.push([
+      {
+        text: `📱 Pakai DANA ${maskPhone(savedPhone)}`,
+        callback_data: "u:wd:saved",
+      },
+    ]);
+  }
+  rows.push([{ text: "✖️ Batal", callback_data: "u:cancel" }]);
+
+  await sendBotMessageWithMarkup(
+    chatId,
+    `💸 <b>Tarik Saldo ke DANA</b>\n` +
+      `• Saldo tersedia: <b>${formatRupiah(balance)}</b>\n` +
+      `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>\n\n` +
+      (savedPhone
+        ? `Pilih nomor DANA tersimpan di bawah, atau ketik nomor DANA tujuan baru (diawali <code>08</code>):`
+        : `Ketik nomor DANA tujuan kamu (diawali <code>08</code>, 10–13 digit):`),
+    { inline_keyboard: rows }
+  );
+}
+
+async function promptWdAmountStep(
+  chatId: string,
+  profile: LinkedTelegramProfile,
+  cleanedPhone: string,
+  editMessageId?: number
+): Promise<void> {
+  const [{ config }, walletRes] = await Promise.all([
+    loadSiteConfigForBot(),
+    supabaseAdmin
+      .from("wallets")
+      .select("balance, minimum_withdrawal")
+      .eq("user_id", profile.id)
+      .maybeSingle(),
+  ]);
+
+  const balance = Number(walletRes.data?.balance) || 0;
+  const cmsMin = Number(config.min_withdrawal);
+  const effectiveMin =
+    Number.isFinite(cmsMin) && cmsMin >= 1000
+      ? Math.floor(cmsMin)
+      : Math.max(1000, Number(walletRes.data?.minimum_withdrawal) || 5000);
+
+  if (balance < effectiveMin) {
+    await clearChatSession(chatId);
+    const lowMsg =
+      `❌ <b>Saldo tidak mencukupi.</b>\n` +
+      `Saldo tersedia: <b>${formatRupiah(balance)}</b> (minimal ${formatRupiah(effectiveMin)}).`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, lowMsg);
+    else await sendBotMessage(chatId, lowMsg);
+    return;
+  }
+
+  await setChatSession(chatId, { mode: "wd_amount", phone: cleanedPhone });
+
+  const quickButtons: InlineKeyboardMarkup["inline_keyboard"] = [];
+  const row1: InlineKeyboardMarkup["inline_keyboard"][number] = [];
+  if (balance >= 10_000 && effectiveMin <= 10_000 && balance !== 10_000) {
+    row1.push({ text: "Rp10.000", callback_data: "u:wd:amt:10000" });
+  }
+  const maxQuick = Math.min(balance, MAX_INSTANT_WITHDRAWAL);
+  row1.push({
+    text: `Tarik Semua (${formatRupiah(maxQuick)})`,
+    callback_data: `u:wd:amt:${maxQuick}`,
+  });
+  quickButtons.push(row1);
+  quickButtons.push([{ text: "✖️ Batal", callback_data: "u:cancel" }]);
+
+  const html =
+    `💸 <b>Nomor Tujuan:</b> DANA <code>${escapeHtml(maskPhone(cleanedPhone))}</code>\n` +
+    `• Saldo tersedia: <b>${formatRupiah(balance)}</b>\n` +
+    `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>\n\n` +
+    `Ketik nominal penarikan dalam angka (contoh: <code>10000</code>), atau pilih cepat di bawah:`;
+
+  if (editMessageId) {
+    await editBotMessage(chatId, editMessageId, html, { inline_keyboard: quickButtons });
+  } else {
+    await sendBotMessageWithMarkup(chatId, html, { inline_keyboard: quickButtons });
+  }
+}
+
+async function prepareWdConfirmationStep(
+  chatId: string,
+  profile: LinkedTelegramProfile,
+  phone: string,
+  rawAmountInput: string | number,
+  editMessageId?: number
+): Promise<void> {
+  const numericStr = String(rawAmountInput).replace(/[^\d]/g, "");
+  const parsedAmount = Number(numericStr);
+
+  const [{ config }, walletRes] = await Promise.all([
+    loadSiteConfigForBot(),
+    supabaseAdmin
+      .from("wallets")
+      .select("balance, minimum_withdrawal")
+      .eq("user_id", profile.id)
+      .maybeSingle(),
+  ]);
+
+  const balance = Number(walletRes.data?.balance) || 0;
+  const cmsMin = Number(config.min_withdrawal);
+  const effectiveMin =
+    Number.isFinite(cmsMin) && cmsMin >= 1000
+      ? Math.floor(cmsMin)
+      : Math.max(1000, Number(walletRes.data?.minimum_withdrawal) || 5000);
+
+  const taxFee =
+    config.tax_dana_active === false ? 0 : Math.max(0, Math.floor(Number(config.tax_dana) || 0));
+
+  const val = validateWithdrawalAmount(parsedAmount, balance, effectiveMin);
+  if (!val.valid) {
+    const errHtml =
+      `❌ <b>Nominal penarikan ditolak:</b> ${escapeHtml(val.error || "Nominal tidak valid.")}\n` +
+      `Saldo tersedia: <b>${formatRupiah(balance)}</b> | Minimal: <b>${formatRupiah(effectiveMin)}</b>.`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, errHtml);
+    else await sendBotMessage(chatId, errHtml);
+    return;
+  }
+
+  const amount = val.cleanAmount;
+  if (amount > MAX_INSTANT_WITHDRAWAL) {
+    const msg = `❌ Batas maksimal penarikan per transaksi adalah ${formatRupiah(MAX_INSTANT_WITHDRAWAL)}.`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
+  if (amount <= taxFee) {
+    const msg = `❌ Nominal penarikan harus lebih besar dari biaya admin (${formatRupiah(taxFee)}).`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
+  if (!isDanaConfigured()) {
+    await clearChatSession(chatId);
+    const msg = `⚠️ Integrasi pencairan DANA sedang belum aktif di server. Silakan coba lagi nanti.`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
+  const netAmount = Math.max(0, amount - taxFee);
+  const inquiry = await inquireDanaAccount({
+    phoneNumber: phone,
+    amountIdr: netAmount,
+  });
+
+  if (!inquiry.ok) {
+    await clearChatSession(chatId);
+    const msg = `❌ <b>Cek Akun DANA Gagal:</b> ${escapeHtml(
+      inquiry.friendlyError || "Nomor DANA tidak ditemukan atau tidak aktif."
+    )}`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
+  if (inquiry.maxAmountIdr > 0 && netAmount > inquiry.maxAmountIdr) {
+    await clearChatSession(chatId);
+    const msg = `❌ Nominal melebihi sisa batas saldo akun DANA tujuan (maksimal ${formatRupiah(
+      inquiry.maxAmountIdr
+    )}).`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
+  const customerName = inquiry.customerName || "Pengguna DANA";
+  const nonce = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+
+  await setChatSession(
+    chatId,
+    {
+      mode: "wd_confirm",
+      phone,
+      amount,
+      taxFee,
+      netAmount,
+      customerName,
+      nonce,
+    },
+    5 * 60_000
+  );
+
+  const speedText =
+    amount <= AUTO_DISBURSE_MAX_AMOUNT
+      ? "⚡ Langsung cair otomatis"
+      : "⏳ Menunggu persetujuan admin";
+  const limitText =
+    inquiry.maxAmountIdr > 0 ? formatRupiah(inquiry.maxAmountIdr) : "Tersedia";
+
+  const confirmHtml = [
+    `🛡️ <b>Konfirmasi Penarikan DANA</b>`,
+    `• Nomor DANA: <code>${escapeHtml(maskPhone(phone))}</code>`,
+    `• Nama Pemilik: <b>${escapeHtml(customerName)}</b>`,
+    `• Sisa Limit Akun DANA: ${limitText}`,
+    `• Jumlah Penarikan: <b>${formatRupiah(amount)}</b>`,
+    `• Biaya Admin: <b>${taxFee > 0 ? `-${formatRupiah(taxFee)}` : "Rp0"}</b>`,
+    `• Estimasi Diterima: <b>${formatRupiah(netAmount)}</b>`,
+    `• Proses: ${speedText}`,
+    ``,
+    `Tekan tombol konfirmasi di bawah untuk melanjutkan:`,
+  ].join("\n");
+
+  const markup: InlineKeyboardMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: `✅ Konfirmasi Tarik ${formatRupiah(amount)}`,
+          callback_data: `u:wd:ok:${nonce}`,
+        },
+      ],
+      [{ text: "✖️ Batalkan", callback_data: "u:cancel" }],
+    ],
+  };
+
+  if (editMessageId) {
+    await editBotMessage(chatId, editMessageId, confirmHtml, markup);
+  } else {
+    await sendBotMessageWithMarkup(chatId, confirmHtml, markup);
+  }
+}
+
+async function handleCallbackQuery(
+  cb: NonNullable<TelegramUpdateShape["callback_query"]>
+): Promise<void> {
+  const cbId = cb.id || "";
+  const data = typeof cb.data === "string" ? cb.data : "";
+  const chat = cb.message?.chat;
+  const messageId = cb.message?.message_id;
+
+  if (!cbId || !chat || chat.id === undefined || chat.type !== "private") {
+    if (cbId) await answerCallbackQuery(cbId);
+    return;
+  }
+
+  const chatId = String(chat.id);
+  const rl = checkRateLimitByKey(`tg_cb:${chatId}`, {
+    maxRequests: 25,
+    windowMs: 60_000,
+  });
+  if (!rl.success) {
+    await answerCallbackQuery(cbId, "Terlalu cepat, tunggu sebentar.");
+    return;
+  }
+
+  if (data === "u:cancel") {
+    await clearChatSession(chatId);
+    await answerCallbackQuery(cbId, "Dibatalkan");
+    if (messageId) {
+      await editBotMessage(chatId, messageId, `✖️ Aksi dibatalkan.`);
+    }
+    return;
+  }
+
+  const profile = await findProfileByChatId(chatId);
+  if (!profile) {
+    await answerCallbackQuery(cbId, "Hubungkan akun terlebih dahulu.", true);
+    return;
+  }
+
+  if (data === "u:setor:cat:good" || data === "u:setor:cat:bebas") {
+    const categoryId: "good" | "bebas" = data.endsWith(":bebas") ? "bebas" : "good";
+    await setChatSession(chatId, { mode: "setor_email", categoryId });
+    await answerCallbackQuery(cbId, categoryLabel(categoryId));
+
+    const promptHtml =
+      `📤 Kategori dipilih: <b>${escapeHtml(categoryLabel(categoryId))}</b>\n\n` +
+      `Kirim alamat Gmail yang ingin disetor di chat ini (maksimal 10 alamat, pisahkan dengan baris baru).\n` +
+      `⚠️ <b>Hanya kirim alamat Gmail — JANGAN kirim password di chat!</b>`;
+    const cancelMarkup: InlineKeyboardMarkup = {
+      inline_keyboard: [[{ text: "✖️ Batal", callback_data: "u:cancel" }]],
+    };
+
+    if (messageId) {
+      await editBotMessage(chatId, messageId, promptHtml, cancelMarkup);
+    } else {
+      await sendBotMessageWithMarkup(chatId, promptHtml, cancelMarkup);
+    }
+    return;
+  }
+
+  if (data === "u:wd:saved") {
+    const session = await getChatSession(chatId);
+    if (!session || session.mode !== "wd_phone" || !session.savedPhone) {
+      await answerCallbackQuery(cbId, "Sesi habis, ketik /wd lagi.", true);
+      return;
+    }
+    await answerCallbackQuery(cbId);
+    await promptWdAmountStep(chatId, profile, session.savedPhone, messageId);
+    return;
+  }
+
+  if (data.startsWith("u:wd:amt:")) {
+    const session = await getChatSession(chatId);
+    if (!session || session.mode !== "wd_amount") {
+      await answerCallbackQuery(cbId, "Sesi habis, ketik /wd lagi.", true);
+      return;
+    }
+    const amtStr = data.slice("u:wd:amt:".length);
+    await answerCallbackQuery(cbId, "Memeriksa akun DANA...");
+    await prepareWdConfirmationStep(chatId, profile, session.phone, amtStr, messageId);
+    return;
+  }
+
+  if (data.startsWith("u:wd:ok:")) {
+    const nonce = data.slice("u:wd:ok:".length);
+    const session = await getChatSession(chatId);
+    if (!session || session.mode !== "wd_confirm" || session.nonce !== nonce) {
+      await answerCallbackQuery(cbId, "Sesi konfirmasi sudah kedaluwarsa.", true);
+      return;
+    }
+
+    // Consume session BEFORE executing withdrawal to prevent double-click race
+    await clearChatSession(chatId);
+    await answerCallbackQuery(cbId, "Memproses penarikan...");
+
+    if (messageId) {
+      await editBotMessage(
+        chatId,
+        messageId,
+        `⏳ Memproses penarikan <b>${formatRupiah(session.amount)}</b> ke DANA <code>${escapeHtml(
+          maskPhone(session.phone)
+        )}</code>...`
+      );
+    }
+
+    const { data: profDetail } = await supabaseAdmin
+      .from("profiles")
+      .select("email, dana_number")
+      .eq("id", profile.id)
+      .maybeSingle();
+
+    const execRes = await executeUserWithdrawal({
+      userId: profile.id,
+      userEmail: profDetail?.email ? String(profDetail.email) : null,
+      method: "DANA",
+      accountNumber: session.phone,
+      amount: session.amount,
+      clientIp: "telegram-bot",
+      userAgent: "TelegramBot",
+    });
+
+    if (execRes.payload.success) {
+      // Save DANA number to profile if not yet saved
+      if (!profDetail?.dana_number) {
+        await supabaseAdmin
+          .from("profiles")
+          .update({ dana_number: session.phone, updated_at: new Date().toISOString() })
+          .eq("id", profile.id);
+      }
+
+      const owner = escapeHtml(execRes.payload.customerName || session.customerName);
+      const shortId = escapeHtml(String(execRes.payload.id || "").slice(0, 8));
+      const doneHtml = execRes.payload.autoDisbursed
+        ? `✅ <b>Saldo Berhasil Cair ke DANA!</b>\n` +
+          `• Diterima: <b>${formatRupiah(
+            Number(execRes.payload.netAmount) || session.netAmount
+          )}</b>\n` +
+          `• Tujuan: DANA <code>${escapeHtml(maskPhone(session.phone))}</code> a/n <b>${owner}</b>\n` +
+          `• ID: #<code>${shortId}</code>`
+        : `⏳ <b>Permintaan Penarikan Diproses</b>\n` +
+          `• Jumlah: <b>${formatRupiah(session.amount)}</b> (net ${formatRupiah(
+            Number(execRes.payload.netAmount) || session.netAmount
+          )})\n` +
+          `• Tujuan: DANA <code>${escapeHtml(maskPhone(session.phone))}</code> a/n <b>${owner}</b>\n` +
+          `• ID: #<code>${shortId}</code>\n` +
+          `Kamu akan menerima notifikasi begitu pencairan selesai.`;
+
+      if (messageId) await editBotMessage(chatId, messageId, doneHtml);
+      else await sendBotMessage(chatId, doneHtml);
+    } else {
+      const failHtml = `❌ <b>Penarikan Gagal</b>\n${escapeHtml(
+        execRes.payload.error || "Gagal memproses penarikan saldo."
+      )}`;
+      if (messageId) await editBotMessage(chatId, messageId, failHtml);
+      else await sendBotMessage(chatId, failHtml);
+    }
+    return;
+  }
+
+  await answerCallbackQuery(cbId);
+}
+
 export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
   if (!rawUpdate || typeof rawUpdate !== "object") return;
   const update = rawUpdate as TelegramUpdateShape;
+
+  if (update.callback_query) {
+    await handleCallbackQuery(update.callback_query);
+    return;
+  }
+
   const msg = update.message;
   if (!msg || !msg.chat || msg.chat.id === undefined || msg.chat.type !== "private") {
     return;
@@ -116,15 +777,40 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
     cmd = firstToken.replace(/@[a-z0-9_]+$/i, "");
   }
 
+  const activeSession = !isCommand ? await getChatSession(chatId) : null;
+
+  // Global security rule: immediately delete any message where user pastes a password/secret in chat
+  if (!isCommand && looksLikePastedPasswordOrSecret(text, activeSession?.mode === "setor_email")) {
+    if (msg.message_id) {
+      await deleteBotMessage(chatId, msg.message_id);
+    }
+    console.log(`[TG_BOT_UPDATE] update_id=${update.update_id ?? "-"} action=deleted_secret_paste`);
+    await sendBotMessageWithMarkup(
+      chatId,
+      `🛡️ <b>Demi keamanan, pesan kamu baru saja dihapus dari chat!</b>\n` +
+        `Jangan pernah mengirim password atau kode 2FA di ruang chat Telegram.\n` +
+        `Gunakan tombol <b>Mini App</b> di bawah agar password dikirim terenkripsi langsung ke server.`,
+      miniAppSetorMarkup()
+    );
+    return;
+  }
+
   console.log(
-    `[TG_BOT_UPDATE] update_id=${update.update_id ?? "-"} cmd=${cmd || "text"}`
+    `[TG_BOT_UPDATE] update_id=${update.update_id ?? "-"} cmd=${cmd || activeSession?.mode || "text"}`
   );
 
   const admin = isAdminChat(chatId, chatType);
   const profile = await findProfileByChatId(chatId);
 
   if (isCommand) {
+    if (cmd === "/batal" || cmd === "/cancel") {
+      await clearChatSession(chatId);
+      await sendBotMessage(chatId, `✅ Sesi aktif dibatalkan.`);
+      return;
+    }
+
     if (cmd === "/start" || cmd === "/help" || cmd === "/link") {
+      await clearChatSession(chatId);
       if (profile) {
         await sendBotMessage(
           chatId,
@@ -141,7 +827,8 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         await sendBotMessage(
           chatId,
           `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-            `Fitur hubungkan akun sedang disiapkan, coba lagi nanti.${adminMenuPart}`
+            `Kamu dapat langsung masuk dengan akun Telegram di ${SITE_BASE_URL}/login.\n` +
+            `Fitur kode hubungkan akun sedang disiapkan.${adminMenuPart}`
         );
         return;
       }
@@ -149,20 +836,26 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       await sendBotMessage(
         chatId,
         `👋 Selamat datang di <b>Setor Gmail Bot</b>!\n\n` +
-          `Kode hubungkan akun kamu:\n` +
+          `• <b>Pengguna baru / Login Telegram:</b> langsung klik <i>Lanjutkan dengan Telegram</i> di ${SITE_BASE_URL}/login (otomatis terhubung tanpa kode).\n` +
+          `• <b>Sudah punya akun Email/Google:</b> masukkan kode berikut di ${SITE_BASE_URL}/profil → kartu <b>Notifikasi Telegram</b>:\n` +
           `<code>${escapeHtml(issued.code)}</code> <i>(berlaku 10 menit)</i>\n\n` +
-          `Buka ${SITE_BASE_URL}/profil → kartu <b>Notifikasi Telegram</b> → masukkan kode ini.\n\n` +
           `/faq — lihat informasi harga &amp; cara pakai${adminMenuPart}`
       );
       return;
     }
 
+    if (cmd === "/setor") {
+      if (!profile) {
+        await promptUnlinkedAccount(chatId);
+        return;
+      }
+      await startSetorFlow(chatId);
+      return;
+    }
+
     if (cmd === "/status") {
       if (!profile) {
-        await sendBotMessage(
-          chatId,
-          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
-        );
+        await promptUnlinkedAccount(chatId);
         return;
       }
 
@@ -235,10 +928,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
     if (cmd === "/riwayat") {
       if (!profile) {
-        await sendBotMessage(
-          chatId,
-          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
-        );
+        await promptUnlinkedAccount(chatId);
         return;
       }
 
@@ -306,10 +996,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
     if (cmd === "/lapor") {
       if (!profile) {
-        await sendBotMessage(
-          chatId,
-          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
-        );
+        await promptUnlinkedAccount(chatId);
         return;
       }
 
@@ -389,10 +1076,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       }
 
       if (!profile) {
-        await sendBotMessage(
-          chatId,
-          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
-        );
+        await promptUnlinkedAccount(chatId);
         return;
       }
 
@@ -419,74 +1103,24 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
           `• Saldo tersedia: <b>${formatRupiah(balance)}</b>\n` +
           `• Total diterima: <b>${formatRupiah(totalEarned)}</b>\n` +
           `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>\n\n` +
-          `Tarik saldo lewat ${SITE_BASE_URL}/profil.`
+          `Ketik /wd untuk tarik saldo ke DANA.`
       );
       return;
     }
 
-    if (cmd === "/wd") {
-      if (admin) {
+    if (cmd === "/wd" || cmd === "/tarik") {
+      if (cmd === "/wd" && admin) {
         const html = await buildAdminPendingWdText();
         await sendBotMessage(chatId, html);
         return;
       }
 
       if (!profile) {
-        await sendBotMessage(
-          chatId,
-          `🔒 Akun website kamu belum terhubung.\nHubungkan akun dulu: ketik /start lalu masukkan kodenya di ${SITE_BASE_URL}/profil.`
-        );
+        await promptUnlinkedAccount(chatId);
         return;
       }
 
-      const [{ config }, walletRes, wdRes] = await Promise.all([
-        loadSiteConfigForBot(),
-        supabaseAdmin
-          .from("wallets")
-          .select("balance, minimum_withdrawal")
-          .eq("user_id", profile.id)
-          .maybeSingle(),
-        supabaseAdmin
-          .from("withdrawals")
-          .select("id, amount, net_amount, account_number, status, created_at")
-          .eq("user_id", profile.id)
-          .order("created_at", { ascending: false })
-          .limit(5),
-      ]);
-
-      const balance = Number(walletRes.data?.balance) || 0;
-      const cmsMin = Number(config.min_withdrawal);
-      const effectiveMin =
-        Number.isFinite(cmsMin) && cmsMin >= 1000
-          ? Math.floor(cmsMin)
-          : Math.max(1000, Number(walletRes.data?.minimum_withdrawal) || 5000);
-
-      const wds = wdRes.error ? [] : wdRes.data || [];
-      const wdLines =
-        wds.length > 0
-          ? wds.map(
-              (w) =>
-                `• #<code>${escapeHtml(String(w.id).slice(0, 8))}</code> • ${formatRupiah(
-                  Number(w.amount) || 0
-                )} → DANA ${escapeHtml(maskPhone(w.account_number))} — <b>${wdStatusShort(
-                  w.status
-                )}</b> (${formatWib(w.created_at)})`
-            )
-          : [`• Belum ada riwayat penarikan.`];
-
-      await sendBotMessage(
-        chatId,
-        [
-          `💸 <b>Status Penarikan Saldo (${escapeHtml(profile.name)})</b>`,
-          `• Saldo tersedia: <b>${formatRupiah(balance)}</b>`,
-          `• Minimal penarikan: <b>${formatRupiah(effectiveMin)}</b>`,
-          ``,
-          `<b>Penarikan Terakhir:</b>`,
-          ...wdLines,
-          ``,
-          `Ajukan penarikan di ${SITE_BASE_URL}/profil.`,
-        ].join("\n")
-      );
+      await startUserWdFlow(chatId, profile);
       return;
     }
 
@@ -497,6 +1131,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
     }
 
     if (cmd === "/unlink") {
+      await clearChatSession(chatId);
       if (!profile) {
         await sendBotMessage(chatId, `Chat ini belum terhubung ke akun website mana pun.`);
         return;
@@ -551,6 +1186,44 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
     await sendBotMessage(chatId, `Perintah tidak dikenal. Ketik /help.`);
     return;
+  }
+
+  // Conversational wizard state handling for non-command text
+  if (activeSession && profile) {
+    if (activeSession.mode === "setor_email") {
+      await handleSetorEmailsInput(chatId, activeSession.categoryId, text);
+      return;
+    }
+
+    if (activeSession.mode === "wd_phone") {
+      if (/^(?:batal|cancel)$/i.test(text)) {
+        await clearChatSession(chatId);
+        await sendBotMessage(chatId, `✅ Penarikan dibatalkan.`);
+        return;
+      }
+      const phoneCheck = validateEWalletNumber(text);
+      if (!phoneCheck.valid) {
+        await sendBotMessage(
+          chatId,
+          `❌ ${escapeHtml(
+            phoneCheck.error || "Nomor DANA harus diawali 08 dan terdiri dari 10–13 digit."
+          )}\nKetik ulang nomor DANA atau ketik <b>batal</b>.`
+        );
+        return;
+      }
+      await promptWdAmountStep(chatId, profile, phoneCheck.cleaned);
+      return;
+    }
+
+    if (activeSession.mode === "wd_amount") {
+      if (/^(?:batal|cancel)$/i.test(text)) {
+        await clearChatSession(chatId);
+        await sendBotMessage(chatId, `✅ Penarikan dibatalkan.`);
+        return;
+      }
+      await prepareWdConfirmationStep(chatId, profile, activeSession.phone, text);
+      return;
+    }
   }
 
   const { config } = await loadSiteConfigForBot();

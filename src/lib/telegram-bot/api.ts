@@ -4,6 +4,15 @@ import { readServerEnv } from "@/lib/supabase/admin";
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 const MAX_TELEGRAM_TEXT_LENGTH = 4000;
 
+export type InlineKeyboardButton =
+  | { text: string; callback_data: string }
+  | { text: string; url: string }
+  | { text: string; web_app: { url: string } };
+
+export interface InlineKeyboardMarkup {
+  inline_keyboard: InlineKeyboardButton[][];
+}
+
 export async function tgApi(
   method: string,
   payload: Record<string, unknown>
@@ -43,14 +52,76 @@ export async function tgApi(
   }
 }
 
+function clipTelegramHtml(html: string): string {
+  return html.length > MAX_TELEGRAM_TEXT_LENGTH
+    ? `${html.slice(0, MAX_TELEGRAM_TEXT_LENGTH - 3)}...`
+    : html;
+}
+
 export async function sendBotMessage(chatId: string, html: string): Promise<boolean> {
   if (!chatId || !html) return false;
-  const text = html.length > MAX_TELEGRAM_TEXT_LENGTH ? `${html.slice(0, MAX_TELEGRAM_TEXT_LENGTH - 3)}...` : html;
   const res = await tgApi("sendMessage", {
     chat_id: chatId,
-    text,
+    text: clipTelegramHtml(html),
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
+  });
+  return res.ok;
+}
+
+export async function sendBotMessageWithMarkup(
+  chatId: string,
+  html: string,
+  replyMarkup?: InlineKeyboardMarkup
+): Promise<boolean> {
+  if (!chatId || !html) return false;
+  const res = await tgApi("sendMessage", {
+    chat_id: chatId,
+    text: clipTelegramHtml(html),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+  return res.ok;
+}
+
+export async function editBotMessage(
+  chatId: string,
+  messageId: number,
+  html: string,
+  replyMarkup?: InlineKeyboardMarkup
+): Promise<boolean> {
+  if (!chatId || !messageId || !html) return false;
+  const res = await tgApi("editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: clipTelegramHtml(html),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+  return res.ok;
+}
+
+export async function answerCallbackQuery(
+  callbackQueryId: string,
+  text?: string,
+  showAlert = false
+): Promise<boolean> {
+  if (!callbackQueryId) return false;
+  const res = await tgApi("answerCallbackQuery", {
+    callback_query_id: callbackQueryId,
+    ...(text ? { text: text.slice(0, 190) } : {}),
+    ...(showAlert ? { show_alert: true } : {}),
+  });
+  return res.ok;
+}
+
+export async function deleteBotMessage(chatId: string, messageId: number): Promise<boolean> {
+  if (!chatId || !messageId) return false;
+  const res = await tgApi("deleteMessage", {
+    chat_id: chatId,
+    message_id: messageId,
   });
   return res.ok;
 }
@@ -95,11 +166,14 @@ export function isAdminChat(chatId: string, chatType?: string): boolean {
   return Boolean(adminId && chatId === adminId);
 }
 
-export async function sendAdminMessage(html: string): Promise<boolean> {
+export async function sendAdminMessage(
+  html: string,
+  replyMarkup?: InlineKeyboardMarkup
+): Promise<boolean> {
   const adminId = getAdminChatId();
   if (!adminId) {
     console.warn("[TG_BOT] Admin private chat ID belum dikonfigurasi.");
     return false;
   }
-  return sendBotMessage(adminId, html);
+  return sendBotMessageWithMarkup(adminId, html, replyMarkup);
 }

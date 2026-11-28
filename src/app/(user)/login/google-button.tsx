@@ -25,14 +25,19 @@ export function GoogleButton({
         type="button"
         onClick={handleClick}
         disabled={isLoading}
-        className="flex h-11 w-full items-center justify-center gap-3 rounded-full border border-zinc-700 bg-white text-sm font-semibold text-zinc-900 shadow-sm transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-70 cursor-pointer"
+        className="flex h-11 w-full items-center justify-center gap-2 px-3 rounded-full border border-zinc-700 bg-white text-xs font-semibold text-zinc-900 shadow-sm transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-70 cursor-pointer"
       >
         {isLoading ? (
-          <Loader2 className="size-4 animate-spin text-zinc-700" />
+          <Loader2 className="size-4 animate-spin text-zinc-700 shrink-0" />
         ) : (
           <GoogleMark />
         )}
-        <span>{isLoading ? "Menghubungkan ke Google..." : "Lanjutkan dengan Google"}</span>
+        <span className="sm:hidden text-[13px] font-semibold">
+          {isLoading ? "Memuat..." : "Google"}
+        </span>
+        <span className="hidden sm:inline text-[11.5px] font-semibold whitespace-nowrap">
+          {isLoading ? "Menghubungkan..." : "Lanjutkan dengan Google"}
+        </span>
       </button>
     </div>
   );

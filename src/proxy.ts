@@ -8,28 +8,39 @@ function getAdminEmails(): Set<string> {
 
 const isDev = process.env.NODE_ENV === "development";
 
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com https://challenges.cloudflare.com https://static.cloudflareinsights.com`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https: https://*.supabase.co https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://images.unsplash.com https://cdn.jsdelivr.net",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://oauth2.googleapis.com https://cloudflareinsights.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io",
-  "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com",
-  "media-src 'self' https: blob:",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "object-src 'none'",
-].join("; ");
+function buildCsp(allowTelegramFrame: boolean): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com https://challenges.cloudflare.com https://static.cloudflareinsights.com https://telegram.org https://oauth.telegram.org`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https: https://*.supabase.co https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://images.unsplash.com https://cdn.jsdelivr.net",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://oauth2.googleapis.com https://cloudflareinsights.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://telegram.org https://oauth.telegram.org",
+    "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com https://oauth.telegram.org https://telegram.org",
+    "media-src 'self' https: blob:",
+    allowTelegramFrame
+      ? "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+      : "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join("; ");
+}
 
-function applySecurityHeaders(response: NextResponse): NextResponse {
-  response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+function applySecurityHeaders(
+  response: NextResponse,
+  allowTelegramFrame = false
+): NextResponse {
+  response.headers.set("Content-Security-Policy", buildCsp(allowTelegramFrame));
   response.headers.set(
     "Strict-Transport-Security",
     "max-age=31536000; includeSubDomains; preload"
   );
-  response.headers.set("X-Frame-Options", "DENY");
+  if (!allowTelegramFrame) {
+    response.headers.set("X-Frame-Options", "DENY");
+  } else {
+    response.headers.delete("X-Frame-Options");
+  }
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-XSS-Protection", "0");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -223,7 +234,8 @@ export async function proxy(req: NextRequest) {
 
   // 2. Normal progression with security headers applied
   const response = NextResponse.next();
-  return applySecurityHeaders(response);
+  const isTelegramMiniApp = pathname.startsWith("/telegram/");
+  return applySecurityHeaders(response, isTelegramMiniApp);
 }
 
 export const config = {

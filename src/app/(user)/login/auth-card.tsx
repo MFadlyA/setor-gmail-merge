@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input, PasswordInput } from "@/components/ui/input";
 import { PasswordStrength, type PasswordRule } from "@/components/ui/password-strength";
 import { GoogleButton } from "./google-button";
+import { TelegramButton } from "./telegram-button";
 import { Divider } from "./divider";
 
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -611,11 +612,14 @@ export function AuthCard({
           />
 
           <div className="mb-4">
-            <GoogleButton
-              onSuccess={handleGoogleCredential}
-              onFallbackClick={handleGoogle}
-              isLoading={isLoading}
-            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <GoogleButton
+                onSuccess={handleGoogleCredential}
+                onFallbackClick={handleGoogle}
+                isLoading={isLoading}
+              />
+              <TelegramButton isLoading={isLoading} />
+            </div>
             <Divider label="atau" />
           </div>
 
@@ -834,7 +838,7 @@ export function AuthCard({
         className="pointer-events-none absolute top-1/3 -right-24 size-80 rounded-full bg-blue-500/10 blur-3xl"
       />
 
-      <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-8 sm:px-6 sm:py-12 lg:justify-center lg:py-16">
+      <div className="relative mx-auto flex w-full max-w-md sm:max-w-[480px] flex-1 flex-col px-4 py-8 sm:px-6 sm:py-12 lg:justify-center lg:py-16">
         {/* Brand header */}
         <div className="animate-fade-up mb-7 flex items-center justify-center gap-2.5">
           <span className="flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-sky-600 to-sky-400 text-white shadow-lg shadow-sky-500/25">
