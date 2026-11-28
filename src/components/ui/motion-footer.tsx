@@ -1,5 +1,6 @@
 "use client";
 
+import { parseCmsVideo } from "@/lib/cms-video";
 import * as React from "react";
 import { useEffect, useRef } from "react";
 import { gsap } from "gsap";
@@ -296,26 +297,6 @@ const LIVE_FEED_ITEMS = [
   { amount: "Rp 67.500 Cair", detail: "DANA · 1 menit lalu" },
 ];
 
-function getYoutubeEmbedUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
-    if (host === "youtu.be") {
-      const id = parsed.pathname.slice(1).split("/")[0];
-      return id ? `https://www.youtube-nocookie.com/embed/${id}?rel=0` : null;
-    }
-    if (host === "youtube.com" || host === "m.youtube.com") {
-      const id = parsed.searchParams.get("v");
-      if (id) return `https://www.youtube-nocookie.com/embed/${id}?rel=0`;
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      if ((parts[0] === "embed" || parts[0] === "shorts") && parts[1]) {
-        return `https://www.youtube-nocookie.com/embed/${parts[1]}?rel=0`;
-      }
-    }
-  } catch {}
-  return null;
-}
-
 function DanaLogoInline() {
   return (
     <span
@@ -389,7 +370,8 @@ export function CinematicFooter({
     cfg.hero_subheadline.toLowerCase().includes("via dana");
 
   const videoUrl = (cfg.landing_video_url || "/cara-kerja.mp4").trim() || "/cara-kerja.mp4";
-  const youtubeEmbedUrl = getYoutubeEmbedUrl(videoUrl);
+  const video = parseCmsVideo(videoUrl);
+  const youtubeEmbedUrl = video?.type === "youtube" ? `https://www.youtube-nocookie.com/embed/${video.id}?rel=0` : null;
 
   // Rotate live payout feed card smoothly
   useEffect(() => {

@@ -108,3 +108,10 @@ export const DEFAULT_CONFIG: SiteConfig = {
     "Platform sedang dalam pemeliharaan berkala untuk peningkatan sistem. Mohon kembali beberapa saat lagi.",
 };
 
+export interface CmsVersion {
+  id: string;
+  at: string;
+  actor: string;
+  changed: string[];
+  config: SiteConfig;
+}

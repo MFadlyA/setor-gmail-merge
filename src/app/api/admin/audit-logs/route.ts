@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     let query = supabaseAdmin
       .from("audit_logs")
       .select("*", { count: "exact" })
+      .neq("event", "CMS_VERSION_SNAPSHOT")
       .order("created_at", { ascending: false })
       .range(from, to);
 

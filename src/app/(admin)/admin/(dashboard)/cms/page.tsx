@@ -16,7 +16,6 @@ import {
   Smartphone,
   Monitor,
   Copy,
-  Check,
   Zap,
   Wrench,
   LogIn,
@@ -41,7 +40,9 @@ import {
   Mail,
 } from "lucide-react";
 import { Button } from "@/components/admin/ui/button";
-import { DEFAULT_CONFIG, SiteConfig } from "@/lib/site-config";
+import { parseCmsVideo } from "@/lib/cms-video";
+import { CmsPreviewFrame, VideoSample } from "@/components/admin/dashboard/cms-preview";
+import { DEFAULT_CONFIG, type CmsVersion, SiteConfig } from "@/lib/site-config";
 import { adminFetch } from "@/lib/api-client";
 
 type CmsTab =
@@ -71,14 +72,16 @@ export default function CmsPage() {
   // Device switcher for preview (default desktop agar langsung terlihat penuh seperti web user)
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>("desktop");
 
-  // Interactive controls within the live preview
-  const [previewDepositMode, setPreviewDepositMode] = useState<"fresh" | "old">("fresh");
-  const [previewSelectedCount, setPreviewSelectedCount] = useState<number>(5);
-  const [previewCopiedPassword, setPreviewCopiedPassword] = useState(false);
-  const [previewShowRulesDetail, setPreviewShowRulesDetail] = useState(false);
-  const [previewWithdrawMethod, setPreviewWithdrawMethod] = useState<
-    "DANA" | "GOPAY" | "OVO" | "SHOPEEPAY"
-  >("GOPAY");
+  const [versions, setVersions] = useState<CmsVersion[]>([]);
+  const [editingField, setEditingField] = useState<keyof SiteConfig | "">("");
+  const [typing, setTyping] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [categorySyncFailed, setCategorySyncFailed] = useState(false);
+  const savingRef = React.useRef(false);
+  const typingTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const previewDepositMode = editingField === "price_bebas" ? "old" : "fresh";
+  const previewSelectedCount = 5;
+  const previewShowRulesDetail = editingField === "rules_detail_text";
 
   const hasUnsavedChanges = React.useMemo(
     () => JSON.stringify(config) !== savedSnapshot,
@@ -92,13 +95,16 @@ export default function CmsPage() {
       try {
         const res = await adminFetch("/api/admin/cms");
         const json = await res.json();
-        if (json.success && json.config && isMounted) {
+        if (!json.success || !json.config) throw new Error(json.error || "Gagal memuat CMS");
+        if (isMounted) {
           setConfig(json.config);
+          setVersions(json.versions || []);
           setSavedSnapshot(JSON.stringify(json.config));
           setNumericStrings({});
           setUpdatedAt(json.updatedAt || null);
         }
       } catch (err) {
+        if (isMounted) setLoadFailed(true);
         console.error("Gagal memuat konfigurasi CMS:", err);
       } finally {
         if (isMounted) setLoading(false);
@@ -112,6 +118,12 @@ export default function CmsPage() {
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (loading || loadFailed || savingRef.current || (!hasUnsavedChanges && !categorySyncFailed)) return;
+    if (!parseCmsVideo(config.landing_video_url)) {
+      setSaveError("Periksa URL video pada tab Landing Page.");
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     setSaveSuccess(null);
     setSaveError(null);
@@ -120,18 +132,22 @@ export default function CmsPage() {
       const res = await adminFetch("/api/admin/cms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config }),
+        body: JSON.stringify({ config, updatedAt }),
       });
       const json = await res.json();
 
       if (json.success) {
         const syncedConfig = json.config || config;
         setConfig(syncedConfig);
+        setVersions(json.versions || []);
+        setNumericStrings({});
+        setCategorySyncFailed(Boolean(json.categorySyncFailed));
         setSavedSnapshot(JSON.stringify(syncedConfig));
         try {
           localStorage.setItem("setorgmail_cached_site_config_v1", JSON.stringify(syncedConfig));
         } catch {}
-        setSaveSuccess("Perubahan berhasil disimpan & disinkronkan ke web user!");
+        if (json.categorySyncFailed) setSaveError("Versi tersimpan. Sinkronisasi harga kategori gagal. Klik Simpan Perubahan untuk mencoba lagi.");
+        else setSaveSuccess("Perubahan berhasil disimpan & disinkronkan ke web user!");
         setUpdatedAt(json.updatedAt || new Date().toISOString());
         setTimeout(() => setSaveSuccess(null), 4000);
       } else {
@@ -140,6 +156,7 @@ export default function CmsPage() {
     } catch (err: any) {
       setSaveError(err?.message || "Terjadi kesalahan saat menyimpan");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -152,6 +169,11 @@ export default function CmsPage() {
   };
 
   const updateField = <K extends keyof SiteConfig>(key: K, value: SiteConfig[K]) => {
+    setEditingField(key);
+    setTyping(true);
+    clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(() => setTyping(false), 700);
+    setSaveSuccess(null);
     setConfig((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -205,14 +227,6 @@ export default function CmsPage() {
     updateField(key, val as any);
   };
 
-  const handleCopyPreviewPassword = () => {
-    if (navigator?.clipboard) {
-      navigator.clipboard.writeText(config.default_password);
-      setPreviewCopiedPassword(true);
-      setTimeout(() => setPreviewCopiedPassword(false), 1500);
-    }
-  };
-
   // List e-wallet yang tersedia beserta status on/off dan pajaknya
   const ewalletList = React.useMemo(() => [
     {
@@ -249,15 +263,7 @@ export default function CmsPage() {
     return ewalletList.filter((item) => item.active);
   }, [ewalletList]);
 
-  // Sync preview method jika metode yang sedang dipilih dimatikan
-  useEffect(() => {
-    if (activeEwallets.length > 0) {
-      const isSelectedActive = activeEwallets.some((w) => w.id === previewWithdrawMethod);
-      if (!isSelectedActive) {
-        setPreviewWithdrawMethod(activeEwallets[0].id);
-      }
-    }
-  }, [activeEwallets, previewWithdrawMethod]);
+  const previewWithdrawMethod = (activeEwallets.find(item => editingField.includes(item.id.toLowerCase())) ?? activeEwallets[0])?.id;
 
   // Helper for current withdraw tax in preview
   const previewTax = React.useMemo(() => {
@@ -282,6 +288,38 @@ export default function CmsPage() {
     features: "https://setorgmail.com",
   };
 
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const message = "Perubahan CMS belum disimpan. Tinggalkan halaman?";
+    const onClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || link.pathname === location.pathname && link.origin === location.origin) return;
+      if (!window.confirm(message)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const onTraverse = (e: Event & { navigationType?: string; destination?: { sameDocument: boolean } }) => {
+      if (e.navigationType === "traverse" && e.cancelable && e.destination?.sameDocument && !window.confirm(message)) e.preventDefault();
+    };
+    navigation?.addEventListener("navigate", onTraverse);
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      navigation?.removeEventListener("navigate", onTraverse);
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [hasUnsavedChanges]);
+
   // Keyboard shortcut Ctrl+S / Cmd+S to save CMS config
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -295,7 +333,9 @@ export default function CmsPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config, saving]);
+  }, [config, saving, loading, loadFailed, updatedAt, hasUnsavedChanges, categorySyncFailed]);
+
+  if (loadFailed) return <p role="alert">Konfigurasi CMS gagal dimuat. <button onClick={() => location.reload()} className="underline">Muat ulang</button></p>;
 
   if (loading) {
     return (
@@ -333,12 +373,12 @@ export default function CmsPage() {
               ) : hasUnsavedChanges ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                   <span className="size-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  Belum disimpan
+                  {typing ? "Mengetik..." : "Belum disimpan"}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
                   <CheckCircle2 className="size-3" />
-                  Tersinkron
+                  {categorySyncFailed ? "Harga belum tersinkron" : updatedAt ? `Tersinkron ${new Date(updatedAt).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })} WIB` : "Konfigurasi awal"}
                 </span>
               )}
             </div>
@@ -410,7 +450,7 @@ export default function CmsPage() {
             })}
           </div>
 
-          <form onSubmit={handleSave} className="space-y-5">
+          <form onSubmit={handleSave}><fieldset disabled={saving} className="space-y-5">
             {/* TAB 1: LANDING PAGE */}
             {activeTab === "landing" && (
               <div className="bg-zinc-900/65 border border-zinc-800/90 rounded-2xl p-5 space-y-5 shadow-sm">
@@ -440,33 +480,39 @@ export default function CmsPage() {
                         <input
                           type="text"
                           maxLength={300}
+                          onFocus={() => setEditingField("hero_headline_1")}
                           value={config.hero_headline_1}
                           onChange={(e) => updateField("hero_headline_1", e.target.value.slice(0, 300))}
                           placeholder="Ubah Akun"
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
                         />
+                        <p className={config.hero_headline_1.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.hero_headline_1.length} / 300{config.hero_headline_1.length === 300 ? " · Batas tercapai" : ""}</p>
                       </div>
                       <div>
                         <span className="text-[10px] text-zinc-500 block mb-1">Baris 2</span>
                         <input
                           type="text"
                           maxLength={300}
+                          onFocus={() => setEditingField("hero_headline_2")}
                           value={config.hero_headline_2}
                           onChange={(e) => updateField("hero_headline_2", e.target.value.slice(0, 300))}
                           placeholder="Gmail Jadi"
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
                         />
+                        <p className={config.hero_headline_2.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.hero_headline_2.length} / 300{config.hero_headline_2.length === 300 ? " · Batas tercapai" : ""}</p>
                       </div>
                       <div>
                         <span className="text-[10px] text-zinc-500 block mb-1">Baris 3 (Gradient Sky)</span>
                         <input
                           type="text"
                           maxLength={300}
+                          onFocus={() => setEditingField("hero_headline_3")}
                           value={config.hero_headline_3}
                           onChange={(e) => updateField("hero_headline_3", e.target.value.slice(0, 300))}
                           placeholder="Penghasilan"
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-sky-400 font-bold focus:outline-none focus:border-emerald-500"
                         />
+                        <p className={config.hero_headline_3.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.hero_headline_3.length} / 300{config.hero_headline_3.length === 300 ? " · Batas tercapai" : ""}</p>
                       </div>
                     </div>
                   </div>
@@ -481,10 +527,12 @@ export default function CmsPage() {
                     <textarea
                       rows={2}
                       maxLength={300}
+                      onFocus={() => setEditingField("hero_subheadline")}
                       value={config.hero_subheadline}
                       onChange={(e) => updateField("hero_subheadline", e.target.value.slice(0, 300))}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
+                    <p className={config.hero_subheadline.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.hero_subheadline.length} / 300{config.hero_subheadline.length === 300 ? " · Batas tercapai" : ""}</p>
                   </div>
 
                   {/* Platform Badge */}
@@ -497,11 +545,13 @@ export default function CmsPage() {
                     <input
                       type="text"
                       maxLength={300}
+                      onFocus={() => setEditingField("platform_badge")}
                       value={config.platform_badge}
                       onChange={(e) => updateField("platform_badge", e.target.value.slice(0, 300))}
                       placeholder="Platform Setor Gmail Terpercaya 2026"
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
                     />
+                    <p className={config.platform_badge.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.platform_badge.length} / 300{config.platform_badge.length === 300 ? " · Batas tercapai" : ""}</p>
                   </div>
 
                   {/* Running Marquee Text */}
@@ -514,10 +564,12 @@ export default function CmsPage() {
                     <input
                       type="text"
                       maxLength={300}
+                      onFocus={() => setEditingField("marquee_text")}
                       value={config.marquee_text}
                       onChange={(e) => updateField("marquee_text", e.target.value.slice(0, 300))}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-emerald-500"
                     />
+                    <p className={config.marquee_text.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.marquee_text.length} / 300{config.marquee_text.length === 300 ? " · Batas tercapai" : ""}</p>
                   </div>
 
                   {/* Badge Pengumuman / Maintenance Status pada Showcase */}
@@ -556,11 +608,13 @@ export default function CmsPage() {
                         <input
                           type="text"
                           maxLength={300}
+                          onFocus={() => setEditingField("badge_status_text")}
                           value={config.badge_status_text}
                           onChange={(e) => updateField("badge_status_text", e.target.value.slice(0, 300))}
                           placeholder="Platform sedang dalam tahap pengembangan"
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-amber-300 focus:outline-none focus:border-emerald-500"
                         />
+                        <p className={config.badge_status_text.length >= 270 ? "text-[10px] text-amber-300" : "text-[10px] text-zinc-400"}>{config.badge_status_text.length} / 300{config.badge_status_text.length === 300 ? " · Batas tercapai" : ""}</p>
                       </div>
                     )}
                   </div>
@@ -571,7 +625,7 @@ export default function CmsPage() {
                       <label className="text-xs font-semibold text-zinc-200">
                         URL Video Cara Kerja (Landing Page)
                       </label>
-                      <span className="text-[10px] font-mono text-sky-400">MP4 / YouTube</span>
+                      <span className="text-[10px] font-mono text-sky-400">MP4 / WebM / YouTube</span>
                     </div>
                     <input
                       type="text"
@@ -581,6 +635,7 @@ export default function CmsPage() {
                       placeholder="/cara-kerja.mp4 atau https://youtu.be/..."
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-sky-300 focus:outline-none focus:border-emerald-500"
                     />
+                    <VideoSample key={config.landing_video_url} value={config.landing_video_url} />
                     <p className="text-[10px] text-zinc-500 leading-relaxed">
                       Default: <code className="text-zinc-300">/cara-kerja.mp4</code>. Anda dapat menggantinya dengan tautan langsung file video (.mp4/.webm) atau tautan YouTube.
                     </p>
@@ -1283,7 +1338,21 @@ export default function CmsPage() {
               </div>
             )}
 
-          </form>
+          </fieldset></form>
+          <details className="mt-4 rounded-xl border border-zinc-800 p-3 text-xs text-zinc-300">
+            <summary className="cursor-pointer font-semibold">Riwayat versi ({versions.length} / 5)</summary>
+            {!versions.length && <p className="mt-2">Riwayat tersedia setelah penyimpanan berikutnya.</p>}
+            {versions.map((version, i) => <div key={version.id} className="mt-3 border-t border-zinc-800 pt-2">
+              <p>{new Date(version.at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB · {version.actor}{i === 0 && " · Aktif"}</p>
+              <p className="my-1 text-zinc-400">{version.changed.map(key => key.replaceAll("_", " ")).join(", ") || "Konfigurasi awal"}</p>
+              <button type="button" disabled={saving || JSON.stringify(version.config) === JSON.stringify(config)} className="text-sky-300 disabled:opacity-40" onClick={() => {
+                if (hasUnsavedChanges && !confirm("Ganti draf dengan versi ini?")) return;
+                setConfig(version.config);
+                setNumericStrings({});
+                setSaveSuccess("Versi dimuat ke editor. Klik Simpan Perubahan untuk menerapkannya.");
+              }}>Pulihkan ke editor</button>
+            </div>)}
+          </details>
           </div>
 
           {/* Solid Opaque Bottom Action Bar (Reset terpisah di kiri, Simpan Perubahan utama di kanan, z-50 agar tidak tertiban) */}
@@ -1313,7 +1382,7 @@ export default function CmsPage() {
             <Button
               type="button"
               onClick={() => handleSave()}
-              disabled={saving}
+              disabled={saving || (!hasUnsavedChanges && !categorySyncFailed)}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm px-5 h-9.5 rounded-xl shadow-lg shadow-emerald-950/40 cursor-pointer ml-auto"
             >
               {saving ? (
@@ -1381,13 +1450,7 @@ export default function CmsPage() {
           {/* ========================================================= */}
           {/* DEVICE SHELL CONTAINER                                    */}
           {/* ========================================================= */}
-          <div
-            className={`transition-all duration-300 mx-auto ${
-              previewDevice === "mobile"
-                ? "max-w-[390px] rounded-[38px] border-[6px] border-zinc-800 bg-[#07080d] shadow-2xl p-2 overflow-hidden"
-                : "w-full rounded-2xl border border-zinc-800 bg-[#07080d] shadow-2xl overflow-hidden"
-            }`}
-          >
+          <CmsPreviewFrame mobile={previewDevice === "mobile"} field={editingField}>
             {/* Browser / Phone Top Bar */}
             {previewDevice === "desktop" ? (
               <div className="flex items-center justify-between px-3.5 py-2 bg-[#0b0d14] border-b border-white/10 text-zinc-400 text-xs">
@@ -1439,7 +1502,7 @@ export default function CmsPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => setActiveTab("features")}
+                      disabled title="Preview saja"
                       className="underline text-[10px] cursor-pointer"
                     >
                       Buka Saklar
@@ -1470,10 +1533,7 @@ export default function CmsPage() {
                         </div>
                       </div>
 
-                      <a
-                        href={config.whatsapp_channel_url}
-                        target="_blank"
-                        rel="noreferrer"
+                      <span data-cms-fields="whatsapp_channel_url" title="Preview saja" aria-disabled="true"
                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold transition-all ${
                           activeTab === "contacts"
                             ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-300 ring-2 ring-emerald-500/30"
@@ -1484,7 +1544,7 @@ export default function CmsPage() {
                           <MessageCircle className="size-2" />
                         </span>
                         <span>Saluran WA</span>
-                      </a>
+                      </span>
                     </div>
                   </div>
                 )}
@@ -1496,7 +1556,7 @@ export default function CmsPage() {
                   <div className="relative flex-1 flex flex-col justify-between overflow-hidden min-h-[540px]">
                     {/* Diagonal Tilted Marquee persis seperti motion-footer.tsx */}
                     <div className="mt-3 -mx-4 overflow-hidden border-y border-white/10 bg-[#0b0d14]/85 backdrop-blur-md py-2 -rotate-1 shadow-xl">
-                      <div className="flex items-center gap-5 whitespace-nowrap px-4 text-[9px] font-extrabold tracking-[0.22em] text-zinc-200 uppercase overflow-hidden">
+                      <div data-cms-fields="marquee_text" className="flex items-center gap-5 whitespace-nowrap px-4 text-[9px] font-extrabold tracking-[0.22em] text-zinc-200 uppercase overflow-hidden">
                         {(config.marquee_text || "PROSES CEPAT • AMAN TERPERCAYA • PENCAIRAN INSTAN • SETOR SEKARANG")
                           .split("•")
                           .map((s) => s.trim())
@@ -1509,6 +1569,8 @@ export default function CmsPage() {
                           ))}
                       </div>
                     </div>
+
+                    {editingField === "landing_video_url" && <div data-cms-fields="landing_video_url" className="mx-auto p-1"><VideoSample key={config.landing_video_url} value={config.landing_video_url} /></div>}
 
                     {/* Main Hero Grid: 2 Kolom di Desktop, 1 Kolom di Mobile */}
                     <div
@@ -1537,7 +1599,7 @@ export default function CmsPage() {
                           >
                             <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-sky-950/60 px-2.5 py-1 shadow-[0_0_16px_-4px_rgba(56,189,248,0.35)]">
                               <span className="size-1.5 rounded-full bg-sky-400" />
-                              <span className="text-[9px] font-bold text-sky-200 tracking-wide">
+                              <span data-cms-fields="platform_badge" className="text-[9px] font-bold text-sky-200 tracking-wide">
                                 {config.platform_badge || "Platform Setor Gmail Terpercaya 2026"}
                               </span>
                             </div>
@@ -1553,15 +1615,15 @@ export default function CmsPage() {
                               previewDevice === "desktop" ? "text-[2.1rem]" : "text-2xl"
                             }`}
                           >
-                            <span className="block text-white">{config.hero_headline_1 || "Ubah Akun"}</span>
-                            <span className="block text-white mt-0.5">{config.hero_headline_2 || "Gmail Jadi"}</span>
-                            <span className="inline-block mt-0.5 pb-1 bg-gradient-to-r from-sky-300 via-cyan-300 to-blue-500 bg-clip-text text-transparent drop-shadow-[0_0_24px_rgba(56,189,248,0.5)]">
+                            <span data-cms-fields="hero_headline_1" className="block text-white">{config.hero_headline_1 || "Ubah Akun"}</span>
+                            <span data-cms-fields="hero_headline_2" className="block text-white mt-0.5">{config.hero_headline_2 || "Gmail Jadi"}</span>
+                            <span data-cms-fields="hero_headline_3" className="inline-block mt-0.5 pb-1 bg-gradient-to-r from-sky-300 via-cyan-300 to-blue-500 bg-clip-text text-transparent drop-shadow-[0_0_24px_rgba(56,189,248,0.5)]">
                               {config.hero_headline_3 || "Penghasilan"}
                             </span>
                           </h2>
 
                           {/* Subtitle */}
-                          <p className="text-[11px] text-zinc-300/90 leading-relaxed whitespace-pre-line mb-4 max-w-xs">
+                          <p data-cms-fields="hero_subheadline" className="text-[11px] text-zinc-300/90 leading-relaxed whitespace-pre-line mb-4 max-w-xs">
                             {config.hero_subheadline ||
                               "Setor akun Gmail dan dapatkan saldo\nPencairan instan via E-wallet dan Bank"}
                           </p>
@@ -1629,7 +1691,7 @@ export default function CmsPage() {
                                 <div className="mt-3.5 inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-gradient-to-r from-amber-950/80 via-amber-900/50 to-amber-950/80 px-2.5 py-1 text-[9px] font-bold text-amber-300 shadow-[0_0_16px_-4px_rgba(245,158,11,0.35)]">
                                   <span className="size-1.5 rounded-full bg-amber-400 shrink-0" />
                                   <Wrench className="size-2.5 text-amber-300 shrink-0" />
-                                  <span className="truncate max-w-[175px]">
+                                  <span data-cms-fields="badge_status_text badge_status_active" className="truncate max-w-[175px]">
                                     {config.badge_status_text || "Platform sedang dalam tahap pengembangan"}
                                   </span>
                                 </div>
@@ -1653,7 +1715,7 @@ export default function CmsPage() {
                               </span>
                               <div className="leading-tight">
                                 <div className="text-[9px] font-extrabold text-white">Rp 90.000 Cair</div>
-                                <div className="text-[7.5px] text-emerald-400">DANA · 2m lalu</div>
+                                <div className="text-[7.5px] text-emerald-400">Contoh · DANA · 2m lalu</div>
                               </div>
                             </div>
 
@@ -1662,7 +1724,7 @@ export default function CmsPage() {
                                 <ShieldCheck className="size-3" />
                               </span>
                               <div className="leading-tight">
-                                <div className="text-[9px] font-extrabold text-white">100% Aman</div>
+                                <div className="text-[9px] font-extrabold text-white">Contoh · 100% Aman</div>
                                 <div className="text-[7.5px] text-zinc-400">SSL Terenkripsi</div>
                               </div>
                             </div>
@@ -1673,7 +1735,7 @@ export default function CmsPage() {
                               </span>
                               <div className="leading-tight">
                                 <div className="text-[9px] font-extrabold text-white">3.5K+ Member</div>
-                                <div className="text-[7.5px] text-sky-400">Aktif menyetor</div>
+                                <div className="text-[7.5px] text-sky-400">Contoh · Aktif menyetor</div>
                               </div>
                             </div>
                           </div>
@@ -1737,7 +1799,7 @@ export default function CmsPage() {
                         <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-black/50 p-1">
                           <button
                             type="button"
-                            onClick={() => setPreviewDepositMode("fresh")}
+                            disabled title="Preview saja"
                             className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold transition-all cursor-pointer ${
                               previewDepositMode === "fresh"
                                 ? "bg-sky-500/15 border border-sky-400/45 text-white"
@@ -1749,13 +1811,13 @@ export default function CmsPage() {
                               <span className="truncate">Buat Email Baru</span>
                             </span>
                             <span className="rounded-full bg-emerald-500/15 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] text-emerald-300 font-mono shrink-0">
-                              Rp{config.price_per_gmail.toLocaleString("id-ID")}
+                              <span data-cms-fields="price_per_gmail">Rp{config.price_per_gmail.toLocaleString("id-ID")}</span>
                             </span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={() => setPreviewDepositMode("old")}
+                            disabled title="Preview saja"
                             className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold transition-all cursor-pointer ${
                               previewDepositMode === "old"
                                 ? "bg-sky-500/15 border border-sky-400/45 text-white"
@@ -1767,7 +1829,7 @@ export default function CmsPage() {
                               <span className="truncate">Setor Email Lama</span>
                             </span>
                             <span className="rounded-full bg-white/5 px-1.5 py-0.5 text-[9px] text-zinc-300 font-mono shrink-0">
-                              Rp{config.price_bebas.toLocaleString("id-ID")}
+                              <span data-cms-fields="price_bebas">Rp{config.price_bebas.toLocaleString("id-ID")}</span>
                             </span>
                           </button>
                         </div>
@@ -1784,7 +1846,7 @@ export default function CmsPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => setPreviewShowRulesDetail(!previewShowRulesDetail)}
+                            disabled title="Preview saja"
                             className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
                           >
                             <span>{previewShowRulesDetail ? "Tutup Detail" : "Detail Aturan"}</span>
@@ -1821,7 +1883,7 @@ export default function CmsPage() {
                           ].map((r, i) => {
                             const IconComp = r.icon;
                             return (
-                              <div key={i} className="rounded-xl border border-white/10 bg-black/40 px-2 py-1.5">
+                              <div key={i} data-cms-fields={`rules_detail_text ${["rule_status", "rule_nama", "rule_usia", "rule_keamanan"][i]}`} className="rounded-xl border border-white/10 bg-black/40 px-2 py-1.5">
                                 <div className="flex items-center gap-1.5">
                                   <IconComp className={`size-3 shrink-0 ${r.color}`} />
                                   <span className="text-[10px] font-semibold text-zinc-200 truncate">{r.title}</span>
@@ -1863,7 +1925,7 @@ export default function CmsPage() {
                                   <button
                                     key={num}
                                     type="button"
-                                    onClick={() => setPreviewSelectedCount(num)}
+                                    disabled title="Preview saja"
                                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
                                       previewSelectedCount === num
                                         ? "bg-sky-500 text-white"
@@ -1877,16 +1939,16 @@ export default function CmsPage() {
 
                               <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2 py-1">
                                 <span className="text-[9px] font-semibold text-emerald-300">Pass:</span>
-                                <span className="font-mono text-[10px] font-black text-white">
+                                <span data-cms-fields="default_password" className="font-mono text-[10px] font-black text-white">
                                   {config.default_password}
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={handleCopyPreviewPassword}
+                                  disabled title="Preview saja"
                                   className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 cursor-pointer"
                                 >
-                                  {previewCopiedPassword ? <Check className="size-2.5" /> : <Copy className="size-2.5" />}
-                                  <span>{previewCopiedPassword ? "OK" : "Copy"}</span>
+                                  <Copy className="size-2.5" />
+                                  <span>Copy</span>
                                 </button>
                               </div>
                             </div>
@@ -1945,7 +2007,7 @@ export default function CmsPage() {
                             <span>Harga / Gmail</span>
                           </div>
                           <p className="mt-0.5 text-xs sm:text-sm font-black text-white tabular-nums">
-                            Rp{config.price_per_gmail.toLocaleString("id-ID")}
+                            <span data-cms-fields="price_per_gmail">Rp{config.price_per_gmail.toLocaleString("id-ID")}</span>
                           </p>
                         </div>
                         <div className="h-6 w-[1px] bg-white/10" aria-hidden="true" />
@@ -1955,7 +2017,7 @@ export default function CmsPage() {
                             <span>Min. Penarikan</span>
                           </div>
                           <p className="mt-0.5 text-xs sm:text-sm font-black text-white tabular-nums">
-                            Rp{config.min_withdrawal.toLocaleString("id-ID")}
+                            <span data-cms-fields="min_withdrawal">Rp{config.min_withdrawal.toLocaleString("id-ID")}</span>
                           </p>
                         </div>
                       </div>
@@ -1975,7 +2037,7 @@ export default function CmsPage() {
                     {/* Preview Pilihan E-Wallet & Pajak Penarikan */}
                     <div className="rounded-2xl border border-white/10 bg-[#11131c]/90 p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-bold text-white">Simulasi Tarik Rp20.000</span>
+                        <span className="font-bold text-white">Simulasi Tarik Rp20.000 <span data-cms-fields="max_withdrawals_per_day" className="text-zinc-400">· maks. {config.max_withdrawals_per_day} kali/hari</span></span>
                         {activeEwallets.length > 0 ? (
                           <span className={previewTax > 0 ? "text-amber-400 font-bold" : "text-emerald-400 font-bold"}>
                             {previewTax > 0
@@ -1996,8 +2058,9 @@ export default function CmsPage() {
                           {activeEwallets.map((item) => (
                             <button
                               key={item.id}
+                              data-cms-fields={`is_${item.id.toLowerCase()}_active tax_${item.id.toLowerCase()}_active tax_${item.id.toLowerCase()}`}
                               type="button"
-                              onClick={() => setPreviewWithdrawMethod(item.id)}
+                              disabled title="Preview saja"
                               className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
                                 previewWithdrawMethod === item.id
                                   ? "border-sky-500 bg-sky-500/20 text-white font-bold"
@@ -2052,15 +2115,12 @@ export default function CmsPage() {
                               className="size-full object-cover"
                             />
                           </div>
-                          <a
-                            href={`https://t.me/${config.telegram_admin_username.replace("@", "")}`}
-                            target="_blank"
-                            rel="noreferrer"
+                          <span title="Preview saja" aria-disabled="true"
                             className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0284c7] to-[#38bdf8] px-3 py-2 text-[10px] font-extrabold text-white shadow-md"
                           >
                             <Send className="size-3 shrink-0" />
-                            <span className="truncate">Telegram (@{config.telegram_admin_username.replace("@", "")})</span>
-                          </a>
+                            <span data-cms-fields="telegram_admin_username" className="truncate">Telegram (@{config.telegram_admin_username.replace("@", "")})</span>
+                          </span>
                         </div>
 
                         <div className="flex flex-col items-center gap-2">
@@ -2071,15 +2131,12 @@ export default function CmsPage() {
                               className="size-full object-cover"
                             />
                           </div>
-                          <a
-                            href="https://chat.whatsapp.com/Kbey1hvCUO7JzH2FBEZsAy?s=cl&p=i&iam=2"
-                            target="_blank"
-                            rel="noreferrer"
+                          <span title="Preview saja" aria-disabled="true"
                             className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#16a34a] to-[#22c55e] px-3 py-2 text-[10px] font-extrabold text-white shadow-md"
                           >
                             <MessageCircle className="size-3 shrink-0" />
                             <span className="truncate">WhatsApp Resmi</span>
-                          </a>
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -2091,6 +2148,7 @@ export default function CmsPage() {
                 {/* =================================================== */}
                 {activeTab === "features" && (
                   <div className="p-4 space-y-3.5">
+                    <div data-cms-fields="is_maintenance_mode">
                     {config.is_maintenance_mode ? (
                       <div className="p-5 flex flex-col items-center justify-center text-center space-y-3 rounded-2xl border border-rose-500/30 bg-rose-950/30">
                         <div className="flex size-12 items-center justify-center rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-400">
@@ -2104,7 +2162,7 @@ export default function CmsPage() {
                             Sistem Sedang Dalam Pemeliharaan
                           </h3>
                         </div>
-                        <div className="p-3 rounded-xl bg-black/60 border border-rose-500/30 text-[11px] text-zinc-300 max-w-xs leading-relaxed">
+                        <div data-cms-fields="maintenance_message" className="p-3 rounded-xl bg-black/60 border border-rose-500/30 text-[11px] text-zinc-300 max-w-xs leading-relaxed">
                           {config.maintenance_message}
                         </div>
                         <span className="inline-flex items-center gap-1.5 text-[11px] text-sky-400 font-semibold">
@@ -2130,19 +2188,19 @@ export default function CmsPage() {
                         <div className="grid grid-cols-3 gap-2 text-[11px]">
                           <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-1">
                             <span className="text-zinc-400 block text-[9px] uppercase font-bold">Setor Akun</span>
-                            <span className={`font-bold block ${config.is_setor_active ? "text-emerald-400" : "text-rose-400"}`}>
+                            <span data-cms-fields="is_setor_active" className={`font-bold block ${config.is_setor_active ? "text-emerald-400" : "text-rose-400"}`}>
                               {config.is_setor_active ? "Buka" : "Tutup"}
                             </span>
                           </div>
                           <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-1">
                             <span className="text-zinc-400 block text-[9px] uppercase font-bold">Checker</span>
-                            <span className={`font-bold block ${config.is_checker_active ? "text-emerald-400" : "text-rose-400"}`}>
+                            <span data-cms-fields="is_checker_active" className={`font-bold block ${config.is_checker_active ? "text-emerald-400" : "text-rose-400"}`}>
                               {config.is_checker_active ? "Aktif" : "Nonaktif"}
                             </span>
                           </div>
                           <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-1">
                             <span className="text-zinc-400 block text-[9px] uppercase font-bold">Tarik Saldo</span>
-                            <span className={`font-bold block ${config.is_withdrawal_active ? "text-emerald-400" : "text-rose-400"}`}>
+                            <span data-cms-fields="is_withdrawal_active" className={`font-bold block ${config.is_withdrawal_active ? "text-emerald-400" : "text-rose-400"}`}>
                               {config.is_withdrawal_active ? "Buka" : "Tutup"}
                             </span>
                           </div>
@@ -2150,13 +2208,14 @@ export default function CmsPage() {
 
                         <button
                           type="button"
-                          onClick={() => updateField("is_maintenance_mode", true)}
+                          disabled title="Preview saja"
                           className="w-full py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-xs font-bold transition-colors cursor-pointer"
                         >
                           Simulasikan Mode Maintenance
                         </button>
                       </div>
                     )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2207,7 +2266,7 @@ export default function CmsPage() {
                 <div className="w-24 h-1 bg-zinc-700 rounded-full" />
               </div>
             )}
-          </div>
+          </CmsPreviewFrame>
         </div>
       </div>
     </div>

@@ -1,11 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { DEFAULT_CONFIG, SiteConfig } from "@/lib/site-config";
+import { parseCmsVideo } from "@/lib/cms-video";
+import { DEFAULT_CONFIG, type CmsVersion, SiteConfig } from "@/lib/site-config";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString, sanitizeNumber, isSafeExternalUrl } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 
 export const dynamic = "force-dynamic";
+
+const versionPrefix = "CMS versions: ";
+
+function versionIds(description?: string | null): string[] {
+  return description?.startsWith(versionPrefix) ? description.slice(versionPrefix.length).split(",").slice(0, 5) : [];
+}
+
+function readConfig(value: unknown): SiteConfig {
+  return { ...DEFAULT_CONFIG, ...(typeof value === "string" ? JSON.parse(value) : value as Partial<SiteConfig>) };
+}
+
+async function readVersions(ids: string[]): Promise<CmsVersion[]> {
+  if (!ids.length) return [];
+  const { data, error } = await supabaseAdmin.from("audit_logs")
+    .select("id, created_at, actor_email, actor_id, details").eq("event", "CMS_VERSION_SNAPSHOT").in("id", ids);
+  if (error) throw error;
+  return ids.flatMap(id => {
+    const row = data?.find(item => item.id === id);
+    return row ? [{ id, at: row.created_at, actor: row.actor_email || row.actor_id || "Versi awal",
+      changed: row.details.changed, config: row.details.config }] : [];
+  });
+}
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdminAuth(req);
@@ -26,20 +49,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    let parsedConfig: Partial<SiteConfig> | null = null;
-    if (data?.value) {
-      try {
-        parsedConfig = typeof data.value === "string" ? JSON.parse(data.value) : data.value;
-      } catch {
-        parsedConfig = null;
-      }
-    }
-
-    // Always merge with DEFAULT_CONFIG so all keys are guaranteed to exist
-    const config: SiteConfig = {
-      ...DEFAULT_CONFIG,
-      ...(parsedConfig || {}),
-    };
+    const config = readConfig(data?.value);
+    const versions = await readVersions(versionIds(data?.description));
 
     // Also get categories
     const { data: categories } = await supabaseAdmin
@@ -51,6 +62,7 @@ export async function GET(req: NextRequest) {
       success: true,
       config,
       categories: categories || [],
+      versions,
       updatedAt: data?.updated_at || null,
     });
   } catch (err: any) {
@@ -84,6 +96,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const video = parseCmsVideo(String(config.landing_video_url ?? ""));
+    if (!video) return NextResponse.json({ success: false, error: "Gunakan video MP4, WebM, atau tautan YouTube yang valid." }, { status: 400 });
 
     // Sanitize values (Max 6 digit for numbers = 999,999; Max 300 characters for strings)
     const sanitizedIncoming: Partial<SiteConfig> = {
@@ -128,12 +143,7 @@ export async function POST(req: NextRequest) {
       platform_badge: sanitizeString(config.platform_badge, 300) || DEFAULT_CONFIG.platform_badge,
       badge_status_text: sanitizeString(config.badge_status_text, 300) || DEFAULT_CONFIG.badge_status_text,
       badge_status_active: Boolean(config.badge_status_active),
-      landing_video_url: (() => {
-        const raw = sanitizeString(config.landing_video_url, 500);
-        if (!raw) return DEFAULT_CONFIG.landing_video_url;
-        if (raw.startsWith("/") || raw.startsWith("https://")) return raw;
-        return DEFAULT_CONFIG.landing_video_url;
-      })(),
+      landing_video_url: video.src,
       marquee_text: sanitizeString(config.marquee_text, 300) || DEFAULT_CONFIG.marquee_text,
       whatsapp_channel_url: sanitizeString(config.whatsapp_channel_url, 300) || DEFAULT_CONFIG.whatsapp_channel_url,
       telegram_admin_username: sanitizeString(config.telegram_admin_username, 300).replace("@", "") || DEFAULT_CONFIG.telegram_admin_username,
@@ -150,46 +160,64 @@ export async function POST(req: NextRequest) {
       ...sanitizedIncoming,
     };
 
-    // 1. Upsert to app_settings
-    const { error: upsertError } = await supabaseAdmin
-      .from("app_settings")
-      .upsert(
-        {
-          key: "site_config",
-          value: JSON.stringify(fullConfig),
-          description: "Master dynamic site configuration and content management for Setor Gmail",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "key" }
-      );
-
-    if (upsertError) {
-      console.error("[CMS UPSERT DB ERROR]", upsertError);
-      return NextResponse.json(
-        { success: false, error: "Gagal menyimpan konfigurasi CMS ke database." },
-        { status: 500 }
-      );
+    const { data: current, error: readError } = await supabaseAdmin.from("app_settings")
+      .select("value, description, updated_at").eq("key", "site_config").maybeSingle();
+    if (readError) throw readError;
+    const conflict = () => NextResponse.json({ success: false, error: "Versi CMS telah berubah. Muat ulang sebelum menyimpan." }, { status: 409 });
+    if (body.updatedAt !== undefined && body.updatedAt !== (current?.updated_at ?? null)) return conflict();
+    const previous = readConfig(current?.value);
+    const changed = (Object.keys(DEFAULT_CONFIG) as (keyof SiteConfig)[])
+      .filter(key => JSON.stringify(previous[key]) !== JSON.stringify(fullConfig[key]));
+    const ids = versionIds(current?.description);
+    const updatedAt = new Date().toISOString();
+    const snapshotId = crypto.randomUUID();
+    const snapshots = [{
+      id: snapshotId, event: "CMS_VERSION_SNAPSHOT", created_at: updatedAt,
+      actor_id: auth.user?.id ?? null, actor_email: auth.user?.email ?? null,
+      details: { config: fullConfig, changed },
+    }];
+    if (!ids.length && current) {
+      const id = crypto.randomUUID();
+      snapshots.push({ id, event: "CMS_VERSION_SNAPSHOT", created_at: current.updated_at,
+        actor_id: null, actor_email: null, details: { config: previous, changed: [] } });
+      ids.push(id);
     }
+    // Only the version IDs published with the winning config are offered for restore.
+    // Snapshots and editor identities stay in the admin-only table.
+    const { error: historyError } = await supabaseAdmin.from("audit_logs").insert(snapshots);
+    if (historyError) throw historyError;
+    const published = [snapshotId, ...ids].slice(0, 5);
+    const row = { value: JSON.stringify(fullConfig), description: versionPrefix + published.join(","), updated_at: updatedAt };
+    const write = current
+      ? supabaseAdmin.from("app_settings").update(row).eq("key", "site_config").eq("updated_at", current.updated_at)
+      : supabaseAdmin.from("app_settings").insert({ key: "site_config", ...row });
+    const { data: written, error: writeError } = await write.select("updated_at").maybeSingle();
+    if (writeError?.code === "23505") return conflict();
+    if (writeError) throw writeError;
+    if (!written) return conflict();
 
     // 2. Synchronize prices to setor_categories
+    let categorySyncFailed = false;
     if (fullConfig.price_per_gmail) {
-      await supabaseAdmin
+      const { error } = await supabaseAdmin
         .from("setor_categories")
         .update({
           price: Number(fullConfig.price_per_gmail),
           updated_at: new Date().toISOString(),
         })
         .eq("id", "good");
+      if (error) categorySyncFailed = true;
     }
 
     if (fullConfig.price_bebas) {
-      await supabaseAdmin
+      const { error } = await supabaseAdmin
         .from("setor_categories")
         .update({
           price: Number(fullConfig.price_bebas),
           updated_at: new Date().toISOString(),
         })
         .eq("id", "bebas");
+      if (error) categorySyncFailed = true;
     }
 
     await logAuditEvent({
@@ -212,7 +240,9 @@ export async function POST(req: NextRequest) {
       success: true,
       message: "Konfigurasi CMS berhasil disimpan dan disinkronkan!",
       config: fullConfig,
-      updatedAt: new Date().toISOString(),
+      updatedAt: written.updated_at,
+      versions: await readVersions(published),
+      categorySyncFailed,
     });
   } catch (err: any) {
     console.error("[CMS GET ERROR]", err);
