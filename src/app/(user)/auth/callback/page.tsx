@@ -89,6 +89,52 @@ function CallbackHandler() {
           return;
         }
 
+        // 0. If returning from direct Telegram OAuth redirect (#tgAuthResult=<base64url>)
+        const tgResultMatch = window.location.href.match(/[#?&]tgAuthResult=([A-Za-z0-9\-_=]+)/);
+        const rawTgResult =
+          tgResultMatch?.[1] || hashParams.get("tgAuthResult") || searchParams.get("tgAuthResult");
+        if (rawTgResult) {
+          try {
+            window.history.replaceState(null, "", window.location.pathname);
+          } catch {}
+          setStatusText("Memverifikasi akun Telegram...");
+          let b64 = rawTgResult.replace(/-/g, "+").replace(/_/g, "/");
+          const pad = b64.length % 4;
+          if (pad > 1) {
+            b64 += "=".repeat(4 - pad);
+          }
+          const tgPayload = JSON.parse(window.atob(b64));
+          const tgRes = await fetch("/api/auth/telegram", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify(tgPayload),
+          });
+          const tgJson = await tgRes.json().catch(() => null);
+          if (!tgRes.ok || !tgJson?.success || !tgJson?.access_token || !tgJson?.refresh_token) {
+            setErrorMessage(
+              tgJson?.error || "Verifikasi otentikasi Telegram gagal. Silakan coba lagi."
+            );
+            setTimeout(() => {
+              window.location.href = "/login";
+            }, 3500);
+            return;
+          }
+          const { data: tgSessionData, error: tgSessionErr } = await supabase.auth.setSession({
+            access_token: tgJson.access_token,
+            refresh_token: tgJson.refresh_token,
+          });
+          if (!tgSessionErr && tgSessionData?.session?.user) {
+            await resolveAndRedirect(
+              tgSessionData.session.user,
+              tgSessionData.session.access_token
+            );
+            return;
+          }
+        }
+
         // 1. If access_token & refresh_token are in hash (Implicit Grant)
         const accessToken = hashParams.get("access_token");
         const refreshToken = hashParams.get("refresh_token");
