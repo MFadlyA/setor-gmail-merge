@@ -405,6 +405,89 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // P3: Perbandingan periode ini vs periode sebelumnya (durasi sama)
+    let periodComparison: {
+      currentAmount: number;
+      currentCount: number;
+      previousAmount: number;
+      previousCount: number;
+      label: string;
+    } | null = null;
+    if (cutoffDate) {
+      const spanMs = now.getTime() - cutoffDate.getTime();
+      const prevStart = new Date(cutoffDate.getTime() - spanMs);
+      let prevAmount = 0;
+      let prevCount = 0;
+      allDepositsRaw.forEach((d) => {
+        const t = new Date(d.created_at);
+        if (t >= prevStart && t < cutoffDate!) {
+          prevAmount += Number(d.amount) || 0;
+          prevCount += 1;
+        }
+      });
+      periodComparison = {
+        currentAmount: chartTotalAmount,
+        currentCount: filteredDeposits.length,
+        previousAmount: prevAmount,
+        previousCount: prevCount,
+        label: `${timeframe} sebelumnya`,
+      };
+    }
+
+    // P3: Insight pertumbuhan user, distribusi saldo, top penyetor bulan ini (WIB)
+    const WIB_MS = 7 * 60 * 60 * 1000;
+    const wibNow = new Date(now.getTime() + WIB_MS);
+    const startTodayWib =
+      Date.UTC(wibNow.getUTCFullYear(), wibNow.getUTCMonth(), wibNow.getUTCDate()) - WIB_MS;
+    const dayMs = 24 * 60 * 60 * 1000;
+    const startMonthWib = Date.UTC(wibNow.getUTCFullYear(), wibNow.getUTCMonth(), 1) - WIB_MS;
+    let newUsersToday = 0;
+    let newUsersSameDayLastWeek = 0;
+    let newUsersLast7d = 0;
+    let newUsersPrev7d = 0;
+    (profiles || []).forEach((p) => {
+      const t = new Date(p.created_at).getTime();
+      if (t >= startTodayWib) newUsersToday++;
+      if (t >= startTodayWib - 7 * dayMs && t < startTodayWib - 6 * dayMs) newUsersSameDayLastWeek++;
+      if (t >= now.getTime() - 7 * dayMs) newUsersLast7d++;
+      else if (t >= now.getTime() - 14 * dayMs) newUsersPrev7d++;
+    });
+    let usersBalanceNotWithdrawn = 0;
+    (wallets || []).forEach((w) => {
+      if ((Number(w.balance) || 0) > 0 && (Number(w.total_withdrawn) || 0) === 0) {
+        usersBalanceNotWithdrawn++;
+      }
+    });
+    const topMap = new Map<string, { count: number; amount: number }>();
+    allDepositsRaw.forEach((d) => {
+      if (!isAcceptedDepositStatus(d.status)) return;
+      if (new Date(d.created_at).getTime() < startMonthWib) return;
+      const cur = topMap.get(d.user_id) || { count: 0, amount: 0 };
+      cur.count += 1;
+      cur.amount += Number(d.amount) || 0;
+      topMap.set(d.user_id, cur);
+    });
+    const topDepositorsMonth = Array.from(topMap.entries())
+      .sort((a, b) => b[1].count - a[1].count || b[1].amount - a[1].amount)
+      .slice(0, 5)
+      .map(([uid, v]) => ({
+        userId: uid,
+        name: userMap[uid]?.name || "Pengguna",
+        email: userMap[uid]?.email || "-",
+        acceptedCount: v.count,
+        totalAmount: v.amount,
+      }));
+    const insights = {
+      newUsersToday,
+      newUsersSameDayLastWeek,
+      newUsersLast7d,
+      newUsersPrev7d,
+      usersZeroBalance: Math.max(0, totalUsers - usersWithBalance),
+      usersWithBalance,
+      usersBalanceNotWithdrawn,
+      topDepositorsMonth,
+    };
+
     // Recent transactions with populated user info (filtered by timeframe)
     const recentTransactionsWithUser = filteredTransactions.slice(0, 200).map((t) => ({
       ...t,
@@ -524,6 +607,8 @@ export async function GET(req: NextRequest) {
         chartTotalAmount,
       },
       chartSeries,
+      periodComparison,
+      insights,
       systemHealth: {
         supabaseConnected: true,
         latencyMs,
