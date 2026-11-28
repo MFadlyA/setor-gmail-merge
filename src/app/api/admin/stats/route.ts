@@ -461,10 +461,10 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Recent withdrawals needing review
+    // Recent withdrawals needing review (expanded to 25 so all pending manual ACC items show cleanly)
     const pendingWithdrawalsList = (withdrawals || [])
       .filter((w) => ["pending", "diproses"].includes((w.status || "").toLowerCase()))
-      .slice(0, 5)
+      .slice(0, 25)
       .map((w) => ({
         ...w,
         userName: userMap[w.user_id]?.name || "Pengguna",

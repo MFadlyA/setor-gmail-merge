@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, fetchAllRows } from "@/lib/supabase/admin";
-import { requireAdminAuth } from "@/lib/security/auth-guard";
+import { requireAdminAuth, type AdminAuthResult } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
@@ -187,6 +187,8 @@ export async function GET(req: NextRequest) {
           it.user_email.toLowerCase().includes(search) ||
           it.user_dana.toLowerCase().includes(search) ||
           it.contact_info.toLowerCase().includes(search) ||
+          it.password.toLowerCase().includes(search) ||
+          it.totp_secret.toLowerCase().includes(search) ||
           it.category_label.toLowerCase().includes(search)
       );
     }
@@ -206,22 +208,169 @@ export async function GET(req: NextRequest) {
   }
 }
 
+async function updateSingleDepositStatus(params: {
+  id: string;
+  canonicalStatus: string;
+  adminNote: string | undefined;
+  auth: AdminAuthResult;
+}): Promise<{ ok: boolean; status: number; error?: string }> {
+  const { id, canonicalStatus, adminNote, auth } = params;
+
+  const { data: deposit, error: fetchErr } = await supabaseAdmin
+    .from("deposits")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (fetchErr || !deposit) {
+    return { ok: false, status: 404, error: "Data setoran Gmail tidak ditemukan" };
+  }
+
+  const prevStatus = String(deposit.status || "pending");
+  const prevLower = prevStatus.toLowerCase();
+  const wasAlreadyAccepted = prevLower === "accepted" || prevLower === "diterima";
+  const nowStr = new Date().toISOString();
+
+  if (wasAlreadyAccepted && canonicalStatus !== "diterima") {
+    return {
+      ok: false,
+      status: 400,
+      error: "Setoran yang sudah diterima dan dicairkan saldonya tidak dapat diubah kembali.",
+    };
+  }
+
+  if (prevStatus === canonicalStatus && adminNote === undefined) {
+    return { ok: true, status: 200 };
+  }
+
+  const updatePayload: any = {
+    status: canonicalStatus,
+    checked_at: canonicalStatus === "pending" ? null : nowStr,
+    updated_at: nowStr,
+  };
+  if (adminNote !== undefined) {
+    const prevRawNote = typeof deposit.note === "string" ? deposit.note : "";
+    const preservedParts: string[] = [];
+    if (adminNote.trim()) preservedParts.push(adminNote.trim());
+    if (!deposit.password) {
+      const pm = prevRawNote.match(/Password:\s*([^|]+)/i);
+      if (pm?.[1]?.trim()) preservedParts.push(`Password: ${pm[1].trim()}`);
+    }
+    if (!deposit.totp_secret) {
+      const sm = prevRawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
+      if (sm?.[1]?.trim()) preservedParts.push(`2FA: ${sm[1].trim()}`);
+    }
+    if (!deposit.contact_info) {
+      const cm = prevRawNote.match(/Kontak:\s*([^|]+)/i);
+      if (cm?.[1]?.trim()) preservedParts.push(`Kontak: ${cm[1].trim()}`);
+    }
+    updatePayload.note = preservedParts.join(" | ");
+  }
+
+  const { data: updatedRows, error: updErr } = await supabaseAdmin
+    .from("deposits")
+    .update(updatePayload)
+    .eq("id", id)
+    .eq("status", prevStatus)
+    .select("id");
+
+  if (updErr) throw updErr;
+  if (!updatedRows || updatedRows.length === 0) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Status setoran sudah berubah oleh permintaan lain.",
+    };
+  }
+
+  if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
+    const rewardAmount = Number(deposit.amount) || 1500;
+
+    const { data: wallet } = await supabaseAdmin
+      .from("wallets")
+      .select("balance, total_earned")
+      .eq("user_id", deposit.user_id)
+      .maybeSingle();
+
+    if (wallet) {
+      await supabaseAdmin
+        .from("wallets")
+        .update({
+          balance: Number(wallet.balance) + rewardAmount,
+          total_earned: Number(wallet.total_earned) + rewardAmount,
+          updated_at: nowStr,
+        })
+        .eq("user_id", deposit.user_id);
+    }
+
+    await supabaseAdmin.from("transactions").insert({
+      user_id: deposit.user_id,
+      type: "deposit",
+      amount: rewardAmount,
+      title: "Setoran Gmail Diterima",
+      description: `Setoran akun Gmail (${deposit.gmail}) berhasil diverifikasi oleh Admin.`,
+      status: "success",
+    });
+  }
+
+  await logAuditEvent({
+    event: "DEPOSIT_STATUS_CHANGE",
+    severity: "INFO",
+    actorId: auth.user?.id,
+    actorEmail: auth.user?.email,
+    targetId: id,
+    ip: auth.clientIp,
+    country: auth.country,
+    details: {
+      gmail: deposit.gmail,
+      prevStatus,
+      newStatus: canonicalStatus,
+      adminNote,
+    },
+  });
+
+  if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
+    notifyUserDepositResult({
+      userId: String(deposit.user_id),
+      gmail: String(deposit.gmail || ""),
+      outcome: "accepted",
+      amount: Number(deposit.amount) || 1500,
+    });
+  } else if (
+    canonicalStatus === "ditolak" &&
+    prevLower !== "ditolak" &&
+    prevLower !== "rejected"
+  ) {
+    notifyUserDepositResult({
+      userId: String(deposit.user_id),
+      gmail: String(deposit.gmail || ""),
+      outcome: "rejected",
+      amount: Number(deposit.amount) || 0,
+      reason: adminNote?.trim() || undefined,
+    });
+  }
+
+  return { ok: true, status: 200 };
+}
+
 export async function PATCH(req: NextRequest) {
   const auth = await requireAdminAuth(req);
   if (!auth.authorized) return auth.response!;
 
   try {
     const body = await req.json();
-    const id = sanitizeString(body.id, 100);
+    const singleId = body.id ? sanitizeString(body.id, 100) : "";
+    const rawIds: string[] = Array.isArray(body.ids)
+      ? Array.from(
+          new Set<string>(
+            (body.ids as unknown[])
+              .map((v) => sanitizeString(String(v || ""), 100))
+              .filter((s): s is string => Boolean(s))
+          )
+        ).slice(0, 100)
+      : [];
     const newStatus = sanitizeString(body.newStatus, 30).toLowerCase();
     const adminNote = body.adminNote !== undefined ? sanitizeString(body.adminNote, 500) : undefined;
-
-    if (!id || !newStatus) {
-      return NextResponse.json(
-        { success: false, error: "ID dan Status Baru diperlukan" },
-        { status: 400 }
-      );
-    }
 
     const STATUS_MAP: Record<string, string> = {
       accepted: "diterima",
@@ -240,143 +389,67 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // 1. Get deposit row
-    const { data: deposit, error: fetchErr } = await supabaseAdmin
-      .from("deposits")
-      .select("*")
-      .eq("id", id)
-      .maybeSingle();
+    // Mode Bulk: { ids: [...], newStatus, adminNote }
+    if (rawIds.length > 0) {
+      let updatedCount = 0;
+      let skippedCount = 0;
+      const errors: string[] = [];
 
-    if (fetchErr || !deposit) {
-      return NextResponse.json(
-        { success: false, error: "Data setoran Gmail tidak ditemukan" },
-        { status: 404 }
-      );
+      // Process sequentially so multiple deposits from the same user credit wallet balances safely
+      for (const targetId of rawIds) {
+        const res = await updateSingleDepositStatus({
+          id: targetId,
+          canonicalStatus,
+          adminNote,
+          auth,
+        });
+        if (res.ok) {
+          updatedCount += 1;
+        } else {
+          skippedCount += 1;
+          if (res.error && errors.length < 3) errors.push(res.error);
+        }
+      }
+
+      if (updatedCount === 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: errors[0] || "Tidak ada setoran yang dapat diperbarui.",
+          },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        updatedCount,
+        skippedCount,
+        message: `${updatedCount} setoran berhasil diubah menjadi ${canonicalStatus}${
+          skippedCount > 0 ? ` (${skippedCount} dilewati)` : ""
+        }.`,
+      });
     }
 
-    const prevStatus = String(deposit.status || "pending");
-    const prevLower = prevStatus.toLowerCase();
-    const wasAlreadyAccepted = prevLower === "accepted" || prevLower === "diterima";
-    const nowStr = new Date().toISOString();
-
-    // Prevent reverting an already accepted & credited deposit to avoid double-crediting later
-    if (wasAlreadyAccepted && canonicalStatus !== "diterima") {
+    if (!singleId || !newStatus) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "Setoran yang sudah diterima dan dicairkan saldonya tidak dapat diubah kembali.",
-        },
+        { success: false, error: "ID dan Status Baru diperlukan" },
         { status: 400 }
       );
     }
 
-    // 2. Atomic conditional update (prevents concurrent double-credit race condition)
-    const updatePayload: any = {
-      status: canonicalStatus,
-      checked_at: canonicalStatus === "pending" ? null : nowStr,
-      updated_at: nowStr,
-    };
-    if (adminNote !== undefined) {
-      const prevRawNote = typeof deposit.note === "string" ? deposit.note : "";
-      const preservedParts: string[] = [];
-      if (adminNote.trim()) preservedParts.push(adminNote.trim());
-      if (!deposit.password) {
-        const pm = prevRawNote.match(/Password:\s*([^|]+)/i);
-        if (pm?.[1]?.trim()) preservedParts.push(`Password: ${pm[1].trim()}`);
-      }
-      if (!deposit.totp_secret) {
-        const sm = prevRawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
-        if (sm?.[1]?.trim()) preservedParts.push(`2FA: ${sm[1].trim()}`);
-      }
-      if (!deposit.contact_info) {
-        const cm = prevRawNote.match(/Kontak:\s*([^|]+)/i);
-        if (cm?.[1]?.trim()) preservedParts.push(`Kontak: ${cm[1].trim()}`);
-      }
-      updatePayload.note = preservedParts.join(" | ");
-    }
-
-    const { data: updatedRows, error: updErr } = await supabaseAdmin
-      .from("deposits")
-      .update(updatePayload)
-      .eq("id", id)
-      .eq("status", prevStatus)
-      .select("id");
-
-    if (updErr) throw updErr;
-    if (!updatedRows || updatedRows.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Status setoran sudah berubah oleh permintaan lain." },
-        { status: 409 }
-      );
-    }
-
-    // 3. If accepted and was NOT previously accepted, credit user's wallet & insert transaction
-    if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
-      const rewardAmount = Number(deposit.amount) || 1500;
-
-      const { data: wallet } = await supabaseAdmin
-        .from("wallets")
-        .select("balance, total_earned")
-        .eq("user_id", deposit.user_id)
-        .maybeSingle();
-
-      if (wallet) {
-        await supabaseAdmin
-          .from("wallets")
-          .update({
-            balance: Number(wallet.balance) + rewardAmount,
-            total_earned: Number(wallet.total_earned) + rewardAmount,
-            updated_at: nowStr,
-          })
-          .eq("user_id", deposit.user_id);
-      }
-
-      await supabaseAdmin.from("transactions").insert({
-        user_id: deposit.user_id,
-        type: "deposit",
-        amount: rewardAmount,
-        title: "Setoran Gmail Diterima",
-        description: `Setoran akun Gmail (${deposit.gmail}) berhasil diverifikasi oleh Admin.`,
-        status: "success",
-      });
-    }
-
-    // Record audit event
-    await logAuditEvent({
-      event: "DEPOSIT_STATUS_CHANGE",
-      severity: "INFO",
-      actorId: auth.user?.id,
-      actorEmail: auth.user?.email,
-      targetId: id,
-      ip: auth.clientIp,
-      country: auth.country,
-      details: {
-        gmail: deposit.gmail,
-        prevStatus,
-        newStatus: canonicalStatus,
-        adminNote,
-      },
+    const singleRes = await updateSingleDepositStatus({
+      id: singleId,
+      canonicalStatus,
+      adminNote,
+      auth,
     });
 
-    if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
-      notifyUserDepositResult({
-        userId: String(deposit.user_id),
-        gmail: String(deposit.gmail || ""),
-        outcome: "accepted",
-        amount: Number(deposit.amount) || 1500,
-      });
-    } else if (
-      canonicalStatus === "ditolak" &&
-      prevLower !== "ditolak" &&
-      prevLower !== "rejected"
-    ) {
-      notifyUserDepositResult({
-        userId: String(deposit.user_id),
-        gmail: String(deposit.gmail || ""),
-        outcome: "rejected",
-        amount: Number(deposit.amount) || 0,
-        reason: adminNote?.trim() || undefined,
-      });
+    if (!singleRes.ok) {
+      return NextResponse.json(
+        { success: false, error: singleRes.error || "Gagal memperbarui setoran" },
+        { status: singleRes.status }
+      );
     }
 
     return NextResponse.json({

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { toast } from "sonner";
 import {
   Users,
   Wallet,
@@ -34,6 +35,16 @@ import {
   DepositDetailDrawer,
   type NormalizedAdminDeposit,
 } from "@/components/admin/deposits/deposit-detail-drawer";
+import { ActionQueueGroups } from "@/components/admin/deposits/action-queue-groups";
+import { SuspiciousPatternsPanel } from "@/components/admin/deposits/suspicious-patterns-panel";
+import {
+  BulkActionModal,
+  type BulkDepositTargetStatus,
+} from "@/components/admin/deposits/bulk-action-modal";
+import {
+  DanaLiquidityPanel,
+  type DanaLiquidityMetrics,
+} from "@/components/admin/transactions/dana-liquidity-panel";
 import { adminFetch } from "@/lib/api-client";
 import { Button } from "@/components/admin/ui/button";
 import { LineChart9, type ChartPoint } from "@/components/admin/ui/demo";
@@ -95,6 +106,12 @@ export default function DashboardOverviewPage() {
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
   const [selectedDeposit, setSelectedDeposit] = useState<NormalizedAdminDeposit | null>(null);
 
+  // Bulk selection & 30s auto-refresh toast state
+  const [selectedDepositIds, setSelectedDepositIds] = useState<Set<string>>(() => new Set());
+  const [bulkTargetStatus, setBulkTargetStatus] = useState<BulkDepositTargetStatus | null>(null);
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const knownDepositIdsRef = useRef<Set<string> | null>(null);
+
   // Withdrawal processing & DANA MDA state
   const [isProcessingWd, setIsProcessingWd] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -108,6 +125,7 @@ export default function DashboardOverviewPage() {
     resultMsg?: string;
     error?: string | null;
     pendingReconcileCount?: number;
+    liquidity?: DanaLiquidityMetrics | null;
   }>({ loading: false, reconciling: false });
 
   const fetchDanaMdaInfo = useCallback(async () => {
@@ -136,6 +154,7 @@ export default function DashboardOverviewPage() {
           resultMsg: json.mda?.resultMsg || "",
           error: mdaErr,
           pendingReconcileCount: json.pendingReconcileCount || 0,
+          liquidity: json.liquidity || null,
         }));
       } else {
         setDanaMdaState((prev) => ({
@@ -181,23 +200,56 @@ export default function DashboardOverviewPage() {
     }
   }, [activeTab, fetchDanaMdaInfo]);
 
-  const fetchStats = useCallback(async (showLoading = true, tf = timeframe) => {
-    if (showLoading) setIsLoading(true);
-    else setIsRefreshing(true);
+  const fetchStats = useCallback(
+    async (showLoading = true, tf = timeframe, silentPoll = false) => {
+      if (showLoading) setIsLoading(true);
+      else if (!silentPoll) setIsRefreshing(true);
 
-    try {
-      const res = await adminFetch(`/api/admin/stats?timeframe=${tf}`);
-      const json = await res.json();
-      if (json.success) {
-        setData(json);
+      try {
+        const res = await adminFetch(`/api/admin/stats?timeframe=${tf}`);
+        const json = await res.json();
+        if (json.success) {
+          const incomingDeps: any[] = Array.isArray(json.recentDeposits)
+            ? json.recentDeposits
+            : [];
+          if (knownDepositIdsRef.current === null) {
+            knownDepositIdsRef.current = new Set(incomingDeps.map((d) => String(d.id)));
+          } else {
+            let newCount = 0;
+            for (const d of incomingDeps) {
+              const idStr = String(d.id);
+              if (!knownDepositIdsRef.current.has(idStr)) {
+                knownDepositIdsRef.current.add(idStr);
+                if (silentPoll) newCount += 1;
+              }
+            }
+            if (silentPoll && newCount > 0) {
+              toast.info(`Ada ${newCount} setoran baru`, {
+                description: "Dashboard & antrean setoran telah diperbarui otomatis.",
+              });
+            }
+          }
+          setData(json);
+        }
+      } catch (err) {
+        console.error("Failed to load dashboard stats:", err);
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-    } catch (err) {
-      console.error("Failed to load dashboard stats:", err);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [timeframe]);
+    },
+    [timeframe]
+  );
+
+  // Auto-refresh every 30 seconds when tab is visible
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchStats(false, timeframe, true);
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [fetchStats, timeframe]);
 
   const handleTimeframeChange = (newTf: string) => {
     setTimeframe(newTf);
@@ -290,6 +342,35 @@ export default function DashboardOverviewPage() {
       alert(err?.message || "Terjadi kesalahan");
     } finally {
       setIsUpdatingDepositId(null);
+    }
+  };
+
+  const handleConfirmBulkDeposits = async (note: string) => {
+    if (!bulkTargetStatus || selectedDepositIds.size === 0) return;
+    setIsBulkProcessing(true);
+    try {
+      const res = await adminFetch("/api/admin/deposits", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ids: Array.from(selectedDepositIds),
+          newStatus: bulkTargetStatus,
+          adminNote: note,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(json.message || "Aksi massal berhasil dijalankan");
+        setSelectedDepositIds(new Set());
+        setBulkTargetStatus(null);
+        await fetchStats(false, timeframe);
+      } else {
+        toast.error(json.error || "Gagal memproses aksi massal");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Terjadi kesalahan saat memproses aksi massal");
+    } finally {
+      setIsBulkProcessing(false);
     }
   };
 
@@ -461,6 +542,53 @@ export default function DashboardOverviewPage() {
     depositSortField,
     depositSortOrder,
   ]);
+
+  const actionableDepositIdsInView = React.useMemo(
+    () =>
+      filteredDepositsList
+        .filter((d: any) => !isAcceptedDepositStatus(d.status))
+        .map((d: any) => String(d.id)),
+    [filteredDepositsList]
+  );
+
+  const allActionableDepositsSelected =
+    actionableDepositIdsInView.length > 0 &&
+    actionableDepositIdsInView.every((id) => selectedDepositIds.has(id));
+
+  const toggleSelectAllDepositsInView = () => {
+    if (allActionableDepositsSelected) {
+      setSelectedDepositIds((prev) => {
+        const next = new Set(prev);
+        actionableDepositIdsInView.forEach((id) => next.delete(id));
+        return next;
+      });
+    } else {
+      setSelectedDepositIds((prev) => {
+        const next = new Set(prev);
+        actionableDepositIdsInView.forEach((id) => next.add(id));
+        return next;
+      });
+    }
+  };
+
+  const toggleSelectSingleDeposit = (id: string) => {
+    setSelectedDepositIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedDepositsRewardRp = React.useMemo(() => {
+    let sum = 0;
+    for (const d of data?.recentDeposits || []) {
+      if (selectedDepositIds.has(String(d.id))) {
+        sum += Number(d.amount) || 0;
+      }
+    }
+    return sum;
+  }, [data?.recentDeposits, selectedDepositIds]);
 
   const filteredTransactionsList = React.useMemo(() => {
     let list = [...(data?.recentTransactions || [])];
@@ -936,72 +1064,23 @@ export default function DashboardOverviewPage() {
 
           {/* Tab Body */}
           <div className="p-3">
-            {/* 1. Tab Transaksi (Gabungan Withdraw & Mutasi Transaksi) */}
+            {/* 1. Tab Transaksi (Gabungan Withdraw, Likuiditas DANA & Mutasi Transaksi) */}
             {activeTab === "transactions" && (
               <div className="space-y-5">
-                {/* Panel Status DANA Disbursement (Saldo MDA & Rekonsiliasi) */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/25 bg-sky-950/20 px-3.5 py-3">
-                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                    <span className="font-bold text-sky-300">DANA Disbursement:</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
-                        danaMdaState.env === "production"
-                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                          : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                      }`}
-                    >
-                      {danaMdaState.env || "sandbox"}
-                    </span>
-                    <span className="text-zinc-300">
-                      Saldo MDA:{" "}
-                      <b className="font-mono text-white">
-                        {danaMdaState.loading ? (
-                          "Memuat..."
-                        ) : typeof danaMdaState.balanceIdr === "number" ? (
-                          isBalanceHidden
-                            ? "Rp ***"
-                            : `Rp ${danaMdaState.balanceIdr.toLocaleString("id-ID")}`
-                        ) : danaMdaState.error ? (
-                          <span className="text-rose-400 font-sans font-semibold">
-                            {danaMdaState.error}
-                          </span>
-                        ) : danaMdaState.isConfigured === false ? (
-                          "Belum Dikonfigurasi"
-                        ) : (
-                          "-"
-                        )}
-                      </b>
-                    </span>
-                    <span className="text-[11px] text-zinc-400">
-                      • Otomatis cair &le; Rp10.000 | &gt; Rp10.000 butuh ACC Admin
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={danaMdaState.loading}
-                      onClick={() => fetchDanaMdaInfo()}
-                      className="h-8 px-2.5 text-xs"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 mr-1 ${danaMdaState.loading ? "animate-spin" : ""}`}
-                      />
-                      {danaMdaState.error ? "Coba Lagi" : "Cek Saldo MDA"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      isLoading={danaMdaState.reconciling}
-                      onClick={handleReconcileDana}
-                      className="h-8 px-3 text-xs bg-sky-600 hover:bg-sky-500 text-white"
-                    >
-                      Rekonsiliasi DANA
-                      {danaMdaState.pendingReconcileCount ? ` (${danaMdaState.pendingReconcileCount})` : ""}
-                    </Button>
-                  </div>
-                </div>
+                {/* Panel Likuiditas DANA */}
+                <DanaLiquidityPanel
+                  loading={danaMdaState.loading}
+                  reconciling={danaMdaState.reconciling}
+                  env={danaMdaState.env}
+                  isConfigured={danaMdaState.isConfigured}
+                  balanceIdr={danaMdaState.balanceIdr}
+                  error={danaMdaState.error}
+                  pendingReconcileCount={danaMdaState.pendingReconcileCount}
+                  liquidity={danaMdaState.liquidity}
+                  isBalanceHidden={isBalanceHidden}
+                  onRefreshMda={() => fetchDanaMdaInfo()}
+                  onReconcile={handleReconcileDana}
+                />
 
                 {/* Antrean Penarikan Saldo Pending (jika ada request WD) */}
                 {data?.pendingWithdrawalsList && data.pendingWithdrawalsList.length > 0 && (
@@ -1281,6 +1360,34 @@ export default function DashboardOverviewPage() {
                   </div>
                 )}
 
+                {/* Pengelompokan Antrean Butuh Tindakan per Alasan */}
+                <ActionQueueGroups
+                  deposits={data?.recentDeposits || []}
+                  activeReasonFilter={depositReasonFilter}
+                  onSelectReasonFilter={(reasonKey) => {
+                    setDepositReasonFilter(reasonKey);
+                    if (reasonKey !== "all" && depositStatusFilter !== "problematic") {
+                      setDepositStatusFilter("problematic");
+                    }
+                  }}
+                  onSelectGroupIds={(ids, groupLabel) => {
+                    setSelectedDepositIds(new Set(ids));
+                    toast.info(`${ids.length} akun "${groupLabel}" dipilih untuk aksi massal`);
+                  }}
+                />
+
+                {/* Panel Pola Mencurigakan ("Perlu Diperiksa") */}
+                <SuspiciousPatternsPanel
+                  deposits={data?.recentDeposits || []}
+                  defaultPassword={stats.defaultPassword || "winter1212"}
+                  activeSearch={depositSearch}
+                  onSelectQuery={(q) => {
+                    setDepositSearch(q);
+                    setDepositStatusFilter("all");
+                    setDepositReasonFilter("all");
+                  }}
+                />
+
                 {/* Search, Date Filter & Sort Header */}
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-1">
                   <div className="flex flex-wrap items-center gap-2 flex-1">
@@ -1434,11 +1541,73 @@ export default function DashboardOverviewPage() {
                   </div>
                 </div>
 
-                {/* Table List Setor Gmail (Sticky Header + Drawer Detail di Kanan) */}
+                {/* Bulk Action Toolbar saat ada baris tercentang */}
+                {selectedDepositIds.size > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-500/40 bg-sky-950/30 px-3.5 py-2.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sky-200">
+                        {selectedDepositIds.size} akun dipilih
+                      </span>
+                      <span className="text-zinc-400">
+                        (Total reward:{" "}
+                        <b className="font-mono text-emerald-400">
+                          Rp {selectedDepositsRewardRp.toLocaleString("id-ID")}
+                        </b>
+                        )
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDepositIds(new Set())}
+                        className="text-zinc-400 hover:text-white underline cursor-pointer"
+                      >
+                        Batal Pilih
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setBulkTargetStatus("pending")}
+                        className="text-sky-300 border-sky-500/30"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                        Reset Pending ({selectedDepositIds.size})
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => setBulkTargetStatus("rejected")}
+                      >
+                        <X className="w-3.5 h-3.5 mr-1" />
+                        Tolak Massal ({selectedDepositIds.size})
+                      </Button>
+                      <Button
+                        variant="success"
+                        size="sm"
+                        onClick={() => setBulkTargetStatus("accepted")}
+                      >
+                        <Check className="w-3.5 h-3.5 mr-1" />
+                        Terima Massal ({selectedDepositIds.size})
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Table List Setor Gmail (Sticky Header + Bulk Checkboxes + Drawer Detail di Kanan) */}
                 <div className="max-h-[620px] overflow-auto rounded-xl border border-zinc-800 bg-zinc-950/40">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead className="sticky top-0 z-10 bg-zinc-900/95 backdrop-blur border-b border-zinc-800">
                       <tr className="text-zinc-400 font-semibold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3 w-8 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allActionableDepositsSelected}
+                            disabled={actionableDepositIdsInView.length === 0}
+                            onChange={toggleSelectAllDepositsInView}
+                            aria-label="Pilih semua akun yang belum diterima"
+                            className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 cursor-pointer accent-emerald-500"
+                          />
+                        </th>
                         <th className="py-2.5 px-3 whitespace-nowrap">Gmail Disetor</th>
                         {showCredentialCols && (
                           <>
@@ -1509,7 +1678,7 @@ export default function DashboardOverviewPage() {
                     <tbody className="divide-y divide-zinc-800/60">
                       {isLoading ? (
                         <tr>
-                          <td colSpan={showCredentialCols ? 10 : 7} className="py-8 text-center text-zinc-500">
+                          <td colSpan={showCredentialCols ? 11 : 8} className="py-8 text-center text-zinc-500">
                             <div className="flex items-center justify-center gap-2">
                               <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
                               <span>Memuat list setoran Gmail...</span>
@@ -1518,12 +1687,13 @@ export default function DashboardOverviewPage() {
                         </tr>
                       ) : filteredDepositsList.length === 0 ? (
                         <tr>
-                          <td colSpan={showCredentialCols ? 10 : 7} className="py-8 text-center text-zinc-500">
+                          <td colSpan={showCredentialCols ? 11 : 8} className="py-8 text-center text-zinc-500">
                             Belum ada setoran Gmail yang sesuai filter pada rentang waktu ini.
                           </td>
                         </tr>
                       ) : (
                         filteredDepositsList.map((d: any) => {
+                          const isAcceptedRow = isAcceptedDepositStatus(d.status);
                           const isDicek = isPendingDepositStatus(d.status);
                           const isMasalah = isIssueDepositStatus(d.status);
                           const statusMeta = getDepositReasonMeta(d.status);
@@ -1531,14 +1701,37 @@ export default function DashboardOverviewPage() {
                           const totpSecret = d.totp_secret || "-";
                           const contactInfo = d.contact_info || "-";
                           const isSelectedRow = selectedDeposit?.id === d.id;
+                          const isCheckedRow = selectedDepositIds.has(String(d.id));
                           return (
                             <tr
                               key={d.id}
                               onClick={() => openDepositDetail(d)}
                               className={`transition-colors cursor-pointer ${
-                                isSelectedRow ? "bg-sky-500/10" : "hover:bg-zinc-800/30"
+                                isSelectedRow
+                                  ? "bg-sky-500/10"
+                                  : isCheckedRow
+                                    ? "bg-emerald-500/10"
+                                    : "hover:bg-zinc-800/30"
                               }`}
                             >
+                              <td
+                                className="py-2.5 px-3 text-center"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isCheckedRow}
+                                  disabled={isAcceptedRow}
+                                  onChange={() => toggleSelectSingleDeposit(String(d.id))}
+                                  title={
+                                    isAcceptedRow
+                                      ? "Setoran sudah diterima (tidak dapat diubah massal)"
+                                      : "Pilih untuk aksi massal"
+                                  }
+                                  className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed accent-emerald-500"
+                                />
+                              </td>
+
                               {/* Gmail Disetor */}
                               <td className="py-2.5 px-3">
                                 <div className="flex items-center gap-1.5">
@@ -1746,6 +1939,17 @@ export default function DashboardOverviewPage() {
         onUpdateStatus={(dep, newStatus, note) =>
           handleUpdateDeposit(dep.id, newStatus, note)
         }
+      />
+
+      {/* Modal Konfirmasi Aksi Massal */}
+      <BulkActionModal
+        isOpen={Boolean(bulkTargetStatus)}
+        targetStatus={bulkTargetStatus}
+        count={selectedDepositIds.size}
+        totalRewardRp={selectedDepositsRewardRp}
+        isProcessing={isBulkProcessing}
+        onClose={() => setBulkTargetStatus(null)}
+        onConfirm={handleConfirmBulkDeposits}
       />
     </div>
   );

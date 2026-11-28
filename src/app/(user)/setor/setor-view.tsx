@@ -239,9 +239,11 @@ export function SetorView() {
     return generatedList.filter((email) => !submittedSet.has(email.toLowerCase())).length;
   }, [generatedList, submittedSet]);
 
-  // Handle generating new batch with high-entropy guarantee (max 5)
+  // Handle generating new batch with high-entropy guarantee (max 10, unified with Checker)
+  const MAX_GENERATE_COUNT = 10;
+
   const handleGenerate = (count = customCountInput) => {
-    const validCount = Math.max(1, Math.min(5, count));
+    const validCount = Math.max(1, Math.min(MAX_GENERATE_COUNT, count));
     const list = generateBatch(validCount, generatedPool);
     setGeneratedList(list);
     saveStoredGeneratedGmails(list);
@@ -255,14 +257,14 @@ export function SetorView() {
     });
   };
 
-  // Handle Generate Lagi: appends selected count to existing batch (max 5)
+  // Handle Generate Lagi: appends selected count to existing batch (max 10)
   const handleGenerateMore = (count = customCountInput) => {
     const currentCount = generatedList.length;
-    if (currentCount >= 5) {
-      toast.error("Maksimal 5 Gmail telah tercapai!");
+    if (currentCount >= MAX_GENERATE_COUNT) {
+      toast.error(`Maksimal ${MAX_GENERATE_COUNT} Gmail telah tercapai!`);
       return;
     }
-    const maxCanAdd = 5 - currentCount;
+    const maxCanAdd = MAX_GENERATE_COUNT - currentCount;
     const toAdd = Math.min(Math.max(1, count), maxCanAdd);
     const newBatch = generateBatch(toAdd, generatedPool);
     const combined = [...generatedList, ...newBatch];
@@ -275,8 +277,10 @@ export function SetorView() {
       return next;
     });
 
-    if (currentCount + count > 5) {
-      toast.info(`Ditambahkan ${toAdd} Gmail (maksimal 5 tercapai, total: 5 akun).`);
+    if (currentCount + count > MAX_GENERATE_COUNT) {
+      toast.info(
+        `Ditambahkan ${toAdd} Gmail (maksimal ${MAX_GENERATE_COUNT} tercapai, total: ${MAX_GENERATE_COUNT} akun).`
+      );
     } else {
       toast.success(`${toAdd} Gmail tambahan berhasil digenerate! Total: ${combined.length} akun.`);
     }
@@ -353,7 +357,7 @@ export function SetorView() {
       toast.info("Belum ada Gmail yang digenerate di atas.");
       return;
     }
-    const capped = list.slice(0, 5);
+    const capped = list.slice(0, 10);
     setEmails(capped.join("\n"));
     setHasCheckedSetoran(false);
     setSetoranCheckResults([]);
@@ -1109,50 +1113,95 @@ export function SetorView() {
 
             {/* Bagian 2: Generate Gmail (Hanya untuk mode Buat Email Baru) */}
             {depositMode === "fresh" && (
-            <div className="pt-3 border-t border-white/10">
-              {/* Header + Inline Compact Stepper */}
+            <div id="step-generate" className="pt-3 border-t border-white/10 scroll-mt-20">
+              {/* Header + Interactive 4-Step Progress Bar (clickable to jump) */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="size-4 text-sky-400" />
                   <h3 className="text-xs sm:text-sm font-extrabold text-white">Generate Gmail</h3>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 text-[0.68rem] font-semibold text-zinc-400">
-                  {[
-                    { step: "1", label: "Generate", done: isMounted && generatedList.length > 0 },
-                    { step: "2", label: "Salin", done: isMounted && totalLines > 0 },
-                    { step: "3", label: "Bikin Akun", done: isMounted && totalLines > 0 },
-                    { step: "4", label: "Setor", done: isMounted && hasCheckedSetoran && liveCount > 0 },
-                  ].map((item, idx) => (
-                    <React.Fragment key={item.step}>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5",
-                          item.done
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                            : "border-white/10 bg-black/40 text-zinc-300"
-                        )}
-                      >
-                        <span className="font-mono text-[0.62rem] text-sky-400">
-                          {item.done ? "✓" : item.step}
-                        </span>
-                        <span>{item.label}</span>
-                      </span>
-                      {idx < 3 && <span className="text-zinc-600">→</span>}
-                    </React.Fragment>
-                  ))}
-                </div>
+                {(() => {
+                  const genFilled2faCount = generatedList.filter((e) =>
+                    totpByEmail.has(e.toLowerCase())
+                  ).length;
+                  const step1Done = isMounted && generatedList.length > 0;
+                  const step2Done =
+                    step1Done && (copiedEmail !== null || totalLines > 0 || genFilled2faCount > 0);
+                  const step3Done =
+                    step1Done && generatedList.length > 0 && genFilled2faCount >= generatedList.length;
+                  const step4Done = isMounted && hasCheckedSetoran && liveCount > 0;
+
+                  const activeStepIdx = !step1Done
+                    ? 0
+                    : !step2Done
+                      ? 1
+                      : !step3Done
+                        ? 2
+                        : 3;
+
+                  const steps = [
+                    { step: "1", label: "Generate", done: step1Done, targetId: "step-generate" },
+                    { step: "2", label: "Salin & Bikin", done: step2Done, targetId: "step-video-2fa" },
+                    { step: "3", label: "Isi 2FA", done: step3Done, targetId: "step-totp-2fa" },
+                    { step: "4", label: "Setor", done: step4Done, targetId: "step-submit-setor" },
+                  ];
+
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[0.68rem] font-semibold">
+                      {steps.map((item, idx) => {
+                        const isCurrent = idx === activeStepIdx && !step4Done;
+                        return (
+                          <React.Fragment key={item.step}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                document
+                                  .getElementById(item.targetId)
+                                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                              }
+                              title={`Lompat ke langkah ${item.step}: ${item.label}`}
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition-all cursor-pointer",
+                                item.done
+                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                  : isCurrent
+                                    ? "border-sky-400/70 bg-sky-500/20 text-white ring-2 ring-sky-400/30 shadow-xs"
+                                    : "border-white/10 bg-black/40 text-zinc-400 hover:text-zinc-200 hover:border-white/20"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "font-mono text-[0.62rem] font-bold",
+                                  item.done
+                                    ? "text-emerald-300"
+                                    : isCurrent
+                                      ? "text-sky-300"
+                                      : "text-zinc-500"
+                                )}
+                              >
+                                {item.done ? "✓" : item.step}
+                              </span>
+                              <span>{item.label}</span>
+                            </button>
+                            {idx < 3 && <span className="text-zinc-600">→</span>}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
 
-              {/* Generator Box: Jumlah Presets + Password Default Box + Tombol Generate */}
+              {/* Generator Box: Jumlah Presets (1, 3, 5, 10) + Password Default Box + Tombol Generate */}
               <div className="mt-2.5 rounded-2xl border border-white/10 bg-black/40 p-3 sm:p-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-white/10">
-                  {/* Presets & Input Jumlah */}
+                  {/* Presets 1, 3, 5, 10 */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[0.7rem] font-bold text-zinc-400 uppercase tracking-wider mr-0.5">
                       Jumlah:
                     </span>
-                    {[1, 3, 5].map((num) => (
+                    {[1, 3, 5, 10].map((num) => (
                       <button
                         key={num}
                         type="button"
@@ -1163,7 +1212,7 @@ export function SetorView() {
                           }
                         }}
                         className={cn(
-                          "px-2.5 py-1 text-xs font-bold rounded-lg border transition-all cursor-pointer",
+                          "px-3 py-1 text-xs font-bold rounded-lg border transition-all cursor-pointer",
                           customCountInput === num
                             ? "border-sky-500 bg-sky-500 text-white shadow-xs"
                             : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white"
@@ -1172,27 +1221,9 @@ export function SetorView() {
                         {num}
                       </button>
                     ))}
-
-                    <div className="flex items-center gap-1 ml-1">
-                      <span className="text-[0.68rem] text-zinc-400 font-medium">Custom:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={5}
-                        aria-label="Jumlah akun custom"
-                        value={customCountInput}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value, 10);
-                          if (!isNaN(val)) {
-                            setCustomCountInput(Math.max(1, Math.min(5, val)));
-                          } else {
-                            setCustomCountInput(1);
-                          }
-                        }}
-                        className="w-12 rounded-lg border border-white/10 bg-black/60 px-1.5 py-1 text-center font-mono text-xs font-bold text-white focus:border-sky-500/60 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:m-0 [&::-webkit-inner-spin-button]:m-0"
-                      />
-                      <span className="text-[0.7rem] text-zinc-400">akun</span>
-                    </div>
+                    <span className="text-[0.68rem] text-zinc-400 ml-1">
+                      (maks. 10 akun)
+                    </span>
                   </div>
 
                   {/* Password Default Box + Tombol Generate */}
@@ -1236,6 +1267,11 @@ export function SetorView() {
                     )}
                   </div>
                 </div>
+
+                {/* Peringatan satu baris soal password generate yang sama */}
+                <p className="mt-2 text-[0.68rem] text-amber-300/90 leading-snug">
+                  ⚠️ Jangan bagikan password ini ke siapa pun. Untuk memakai password berbeda per akun, gunakan tab <strong>Setor Email Lama</strong>.
+                </p>
 
               {/* Generated Gmail Box */}
               <div className="mt-3">
@@ -1300,6 +1336,30 @@ export function SetorView() {
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
+                              {/* Checklist kecil per email untuk status isi 2FA */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  document
+                                    .getElementById("step-totp-2fa")
+                                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                }}
+                                title={
+                                  totpByEmail.has(lower)
+                                    ? "Secret Key 2FA sudah diisi"
+                                    : "Klik untuk isi Secret Key 2FA di bawah"
+                                }
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.65rem] font-bold border transition-colors cursor-pointer",
+                                  totpByEmail.has(lower)
+                                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                    : "bg-zinc-800/80 text-zinc-400 border-white/10 hover:text-sky-300"
+                                )}
+                              >
+                                <span>{totpByEmail.has(lower) ? "✓ 2FA Terisi" : "○ Belum 2FA"}</span>
+                              </button>
+
                               {/* Badge Status Cek */}
                               {checkStatus && (
                                 <span
@@ -1370,8 +1430,8 @@ export function SetorView() {
                         <span>Salin Gmail Belum Disetor</span>
                       </button>
 
-                      {/* Tombol Generate Lagi: hilang jika sudah mencapai maksimal 5 */}
-                      {generatedList.length < 5 && (
+                      {/* Tombol Generate Lagi: hilang jika sudah mencapai maksimal 10 */}
+                      {generatedList.length < MAX_GENERATE_COUNT && (
                         <button
                           type="button"
                           onClick={() => handleGenerateMore(customCountInput)}
@@ -1379,7 +1439,7 @@ export function SetorView() {
                         >
                           <Sparkles className="size-4 text-sky-400" />
                           <span>
-                            Generate Lagi (+{Math.min(customCountInput, Math.max(0, 5 - generatedList.length))})
+                            Generate Lagi (+{Math.min(customCountInput, Math.max(0, MAX_GENERATE_COUNT - generatedList.length))})
                           </span>
                         </button>
                       )}
@@ -1395,7 +1455,7 @@ export function SetorView() {
 
         {/* 2.4. Video Tutorial Pasang 2FA (Full-width di atas Winter 2FA) */}
         <Reveal delay={40}>
-          <div className="rounded-3xl border border-white/10 bg-[#11131c]/90 p-4 sm:p-5 shadow-2xl backdrop-blur-2xl">
+          <div id="step-video-2fa" className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#11131c]/90 p-4 sm:p-5 shadow-2xl backdrop-blur-2xl">
             <div className="flex items-center gap-2.5 pb-3 mb-3 border-b border-white/10">
               <span className="flex size-8 items-center justify-center rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400">
                 <PlayCircle className="size-4" />
@@ -1405,7 +1465,7 @@ export function SetorView() {
                   Video Tutorial 2FA Google
                 </h3>
                 <p className="text-[11px] text-zinc-400 mt-0.5">
-                  Klik atau geser garis durasi di bawah video untuk melompat ke detik yang dibutuhkan.
+                  Klik langkah chapter di bawah video atau geser garis durasi untuk melompat ke detik yang dibutuhkan.
                 </p>
               </div>
             </div>
@@ -1415,17 +1475,19 @@ export function SetorView() {
 
         {/* 2.5. Winter 2FA - TOTP Generator (Wajib untuk Email Baru & Email Lama) */}
         <Reveal delay={50} className="relative z-30">
-          <TotpGeneratorCard
-            mode={depositMode}
-            candidateEmails={totpCandidateEmails}
-            accounts={totpAccounts}
-            onAddAccount={handleAddTotpAccount}
-          />
+          <div id="step-totp-2fa" className="scroll-mt-20">
+            <TotpGeneratorCard
+              mode={depositMode}
+              candidateEmails={totpCandidateEmails}
+              accounts={totpAccounts}
+              onAddAccount={handleAddTotpAccount}
+            />
+          </div>
         </Reveal>
 
         {/* 3. Form Kolom Setoran dengan Checker Terintegrasi */}
         <Reveal delay={60}>
-          <form onSubmit={handleSubmit} className="rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl">
+          <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl">
             {/* Header Kolom Checker & Setoran */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
@@ -1519,12 +1581,16 @@ export function SetorView() {
               value={emails}
               onChange={handleTextareaChange}
               onKeyDown={handleTextareaKeyDown}
-              placeholder={`contoh1@gmail.com\ncontoh2@gmail.com`}
+              placeholder={
+                depositMode === "fresh" && generatedList.length > 0
+                  ? "Kolom masih kosong — klik tombol 'Paste Hasil Generate' di kanan atas untuk menempel otomatis..."
+                  : "Tempel alamat @gmail.com di sini (1 baris 1 email, maks. 10)..."
+              }
               spellCheck={false}
               autoCapitalize="none"
               autoCorrect="off"
               className={cn(
-                "w-full min-h-[220px] rounded-2xl border p-4 font-mono text-xs sm:text-sm leading-relaxed text-white placeholder:text-zinc-500 bg-black/40 outline-none transition-all resize-y",
+                "w-full min-h-[220px] rounded-2xl border p-4 font-mono text-xs sm:text-sm leading-relaxed text-white placeholder:text-zinc-500 placeholder:font-sans bg-black/40 outline-none transition-all resize-y",
                 isExceededMax
                   ? "border-rose-500 focus:ring-2 focus:ring-rose-500/30"
                   : "border-white/10 focus:border-sky-500/60 focus:ring-2 focus:ring-sky-500/20"
@@ -1685,11 +1751,25 @@ export function SetorView() {
                     </>
                   ) : depositMode === "old" ? (
                     <>
-                      Siap dicek: <strong className="font-bold text-white">{validCount}</strong> akun Gmail
+                      Terdeteksi: <strong className="font-bold text-white">{totalLines}</strong> baris diketik ·{" "}
+                      <strong className="font-bold text-sky-300">{validCount}</strong> Gmail valid
+                    </>
+                  ) : totalLines === 0 && generatedList.length > 0 ? (
+                    <>
+                      Kolom masih kosong (<strong className="text-zinc-200">0 baris</strong>) — klik{" "}
+                      <button
+                        type="button"
+                        onClick={handlePasteGenerated}
+                        className="font-bold text-sky-400 hover:text-sky-300 underline cursor-pointer"
+                      >
+                        Paste Hasil Generate ({generatedList.length})
+                      </button>{" "}
+                      untuk mengisi otomatis
                     </>
                   ) : (
                     <>
-                      Terdeteksi: <strong className="font-bold text-white">{validCount}</strong> baris Gmail hasil generate
+                      Terdeteksi: <strong className="font-bold text-white">{totalLines}</strong> baris diketik (
+                      <strong className="font-bold text-emerald-400">{validCount}</strong> hasil generate valid)
                       {notGeneratedCount > 0 && (
                         <span className="text-amber-400 font-medium ml-1.5">
                           ({notGeneratedCount} diabaikan)
@@ -1717,73 +1797,111 @@ export function SetorView() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Tombol Checker Kolom Setoran */}
-                <button
-                  type="button"
-                  onClick={handleCheckSetoran}
-                  disabled={!isCheckerServiceActive || totalLines === 0 || isExceededMax || isCheckingSetoran}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-2 rounded-xl px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold transition-all shadow-md active:scale-95 cursor-pointer",
-                    isCheckerServiceActive && totalLines > 0 && !isExceededMax && !isCheckingSetoran
-                      ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white shadow-sky-500/25 border border-sky-400/30"
-                      : "bg-white/5 border border-white/10 text-zinc-500 cursor-not-allowed opacity-60"
-                  )}
-                >
-                  {isCheckingSetoran ? (
-                    <RefreshCw className="size-4 animate-spin text-white" />
-                  ) : (
-                    <ShieldCheck className="size-4 text-sky-200" />
-                  )}
-                  <span>{isCheckingSetoran ? "Memeriksa..." : "Cek Status"}</span>
-                </button>
+                {(() => {
+                  const candidateMissing2fa = totpCandidateEmails.filter(
+                    (em) => !totpByEmail.has(em.toLowerCase())
+                  ).length;
+                  const disabledSubmitHint = !isSetorServiceActive
+                    ? "Setoran ditutup sementara"
+                    : totalLines === 0
+                      ? "Tempel daftar Gmail dulu"
+                      : !hasCheckedSetoran
+                        ? candidateMissing2fa > 0
+                          ? `Isi 2FA untuk ${candidateMissing2fa} akun lagi & Cek Status`
+                          : "Klik 'Cek Status' dulu"
+                        : rawLiveCount > 0 && liveMissing2faCount > 0 && liveCount === 0
+                          ? `Isi 2FA untuk ${liveMissing2faCount} akun lagi`
+                          : liveCount === 0
+                            ? "Belum ada akun berstatus LIVE"
+                            : null;
 
-                {/* Tombol Kirim Setoran */}
-                <div
-                  className="relative group inline-block"
-                  onMouseEnter={() => {
-                    if (!hasCheckedSetoran || liveCount === 0) {
-                      handleHoverDisabledSubmit();
-                    }
-                  }}
-                >
-                  {/* Floating Tooltip Bubble saat belum siap setor */}
-                  {(!hasCheckedSetoran || liveCount === 0) && (
-                    <div className="pointer-events-none absolute -top-11 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-black/90 border border-white/20 px-3 py-1.5 text-[0.72rem] font-bold text-white shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-30 flex items-center gap-1.5">
-                      <span>
-                        {hasCheckedSetoran && rawLiveCount > 0 && liveMissing2faCount > 0
-                          ? "Wajib masukkan 2FA di Winter 2FA dulu"
-                          : "Tidak ada email live untuk disetor"}
-                      </span>
-                      <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 border-4 border-transparent border-t-black" />
-                    </div>
-                  )}
+                  return (
+                    <>
+                      {/* Tombol Checker Kolom Setoran */}
+                      <button
+                        type="button"
+                        onClick={handleCheckSetoran}
+                        disabled={!isCheckerServiceActive || totalLines === 0 || isExceededMax || isCheckingSetoran}
+                        title={
+                          totalLines === 0
+                            ? "Tempel minimal 1 Gmail terlebih dahulu"
+                            : "Periksa status LIVE email di server Google"
+                        }
+                        className={cn(
+                          "inline-flex flex-col items-center justify-center rounded-xl px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold transition-all shadow-md active:scale-95 cursor-pointer",
+                          isCheckerServiceActive && totalLines > 0 && !isExceededMax && !isCheckingSetoran
+                            ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white shadow-sky-500/25 border border-sky-400/30"
+                            : "bg-white/5 border border-white/10 text-zinc-400 cursor-not-allowed"
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {isCheckingSetoran ? (
+                            <RefreshCw className="size-4 animate-spin text-white" />
+                          ) : (
+                            <ShieldCheck className="size-4 text-sky-300" />
+                          )}
+                          <span>{isCheckingSetoran ? "Memeriksa..." : "Cek Status"}</span>
+                        </span>
+                        {totalLines === 0 && (
+                          <span className="text-[0.62rem] font-normal text-zinc-500">
+                            Isi kolom email dulu
+                          </span>
+                        )}
+                      </button>
 
-                  <button
-                    type="submit"
-                    disabled={!isSetorServiceActive || !hasCheckedSetoran || liveCount === 0 || isExceededMax || isSubmitting}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-2 rounded-xl px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-semibold transition-all shadow-sm",
-                      isSetorServiceActive && hasCheckedSetoran && liveCount > 0 && !isExceededMax
-                        ? "bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-md shadow-sky-500/20"
-                        : "bg-white/5 border border-white/10 text-zinc-500 cursor-not-allowed"
-                    )}
-                  >
-                    <Send className="size-4" />
-                    <span>
-                      {isSubmitting
-                        ? "Mengirim..."
-                        : liveCount > 0
-                        ? `Kirim Setoran (${liveCount} LIVE)`
-                        : "Kirim Setoran"}
-                    </span>
-                  </button>
-                </div>
+                      {/* Tombol Kirim Setoran dengan teks alasan langsung pada tombol nonaktif */}
+                      <div
+                        className="relative group inline-block"
+                        onMouseEnter={() => {
+                          if (!hasCheckedSetoran || liveCount === 0) {
+                            handleHoverDisabledSubmit();
+                          }
+                        }}
+                      >
+                        {disabledSubmitHint && (
+                          <div className="pointer-events-none absolute -top-11 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-black/90 border border-white/20 px-3 py-1.5 text-[0.72rem] font-bold text-white shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-30 flex items-center gap-1.5">
+                            <span>{disabledSubmitHint}</span>
+                            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 border-4 border-transparent border-t-black" />
+                          </div>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={!isSetorServiceActive || !hasCheckedSetoran || liveCount === 0 || isExceededMax || isSubmitting}
+                          title={disabledSubmitHint || "Kirim setoran sekarang"}
+                          className={cn(
+                            "inline-flex flex-col items-center justify-center rounded-xl px-5 sm:px-6 py-2 text-xs sm:text-sm font-semibold transition-all shadow-sm",
+                            isSetorServiceActive && hasCheckedSetoran && liveCount > 0 && !isExceededMax
+                              ? "bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-md shadow-sky-500/20 py-2.5"
+                              : "bg-white/5 border border-white/10 text-zinc-400 cursor-not-allowed"
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Send className="size-4" />
+                            <span>
+                              {isSubmitting
+                                ? "Mengirim..."
+                                : liveCount > 0
+                                  ? `Kirim Setoran (${liveCount} LIVE)`
+                                  : "Kirim Setoran"}
+                            </span>
+                          </span>
+                          {disabledSubmitHint && !isSubmitting && (
+                            <span className="text-[0.62rem] font-medium text-amber-300/85">
+                              {disabledSubmitHint}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </form>
         </Reveal>
       </div>
-      <div className="pb-12" aria-hidden="true" />
+      <div className="pb-28 sm:pb-16" aria-hidden="true" />
     </PageShell>
   );
 }

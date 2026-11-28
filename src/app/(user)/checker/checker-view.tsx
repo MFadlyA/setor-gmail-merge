@@ -16,6 +16,9 @@ import {
   Zap,
   Globe,
   ShieldAlert,
+  Clock,
+  Info,
+  History,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -35,6 +38,17 @@ import {
 import { cn } from "@/lib/utils";
 
 const MAX_LINES = 10;
+const CHECKER_HISTORY_KEY = "setorgmail_checker_history_v1";
+
+interface CheckerHistoryEntry {
+  id: string;
+  createdAt: string;
+  emails: string[];
+  liveCount: number;
+  availableCount: number;
+  otherCount: number;
+  elapsedMs: number;
+}
 
 const probeStatusMeta: Record<
   GmailProbeStatus,
@@ -60,11 +74,21 @@ export function CheckerView() {
   const [copiedAvailable, setCopiedAvailable] = React.useState(false);
   const [copiedIndex, setCopiedIndex] = React.useState<number | null>(null);
   const [activeFilter, setActiveFilter] = React.useState<"ALL" | GmailProbeStatus>("ALL");
+  const [historyList, setHistoryList] = React.useState<CheckerHistoryEntry[]>([]);
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
 
   React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CHECKER_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setHistoryList(parsed.slice(0, 10));
+        }
+      }
+    } catch {}
     return () => {
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -190,6 +214,26 @@ export function CheckerView() {
       const invCount = probeItems.filter(
         (r) => r.status === "INVALID" || r.status === "ERROR" || r.status === "LIMIT"
       ).length;
+      const finalElapsed =
+        typeof data.total_elapsed_ms === "number" ? data.total_elapsed_ms : Date.now() - t0;
+
+      // Save to 10 most recent checks history
+      const newHistEntry: CheckerHistoryEntry = {
+        id: `${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        emails: probeItems.map((p) => p.email),
+        liveCount,
+        availableCount: availCount,
+        otherCount: invCount,
+        elapsedMs: finalElapsed,
+      };
+      setHistoryList((prev) => {
+        const next = [newHistEntry, ...prev].slice(0, 10);
+        try {
+          localStorage.setItem(CHECKER_HISTORY_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
 
       toast.success("Pemeriksaan Gmail Live selesai!", {
         description: `${liveCount} LIVE · ${availCount} Available · ${invCount} Lainnya (${
@@ -434,6 +478,34 @@ export function CheckerView() {
                   </div>
                 )}
 
+                {/* Penjelasan arti status & estimasi waktu */}
+                <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 text-[0.72rem] text-zinc-300 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                      <Info className="size-3.5 text-sky-400 shrink-0" />
+                      <span>Panduan Arti Status Pemeriksaan</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[0.68rem] text-sky-300">
+                      <Clock className="size-3" />
+                      Estimasi ~1–3 detik / cek · Maks. 10 akun (sama dengan halaman Setor)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 px-2.5 py-1.5">
+                      <span className="font-extrabold text-emerald-300">LIVE (Aktif):</span>{" "}
+                      <span className="text-zinc-300">Akun Gmail terdaftar &amp; aktif di server Google (siap dipasang 2FA &amp; disetor).</span>
+                    </div>
+                    <div className="rounded-xl border border-sky-500/25 bg-sky-950/25 px-2.5 py-1.5">
+                      <span className="font-extrabold text-sky-300">AVAILABLE / MATI:</span>{" "}
+                      <span className="text-zinc-300">Alamat belum pernah didaftarkan di Google atau akun tidak aktif.</span>
+                    </div>
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 px-2.5 py-1.5">
+                      <span className="font-extrabold text-amber-300">LIMIT / BUTUH VERIF:</span>{" "}
+                      <span className="text-zinc-300">Batas kueri sementara Google atau format alamat tidak sah.</span>
+                    </div>
+                  </div>
+                </div>
+
                 <textarea
                   ref={textareaRef}
                   rows={8}
@@ -641,7 +713,7 @@ export function CheckerView() {
                     >
                       {copiedLive
                         ? "Gmail LIVE Berhasil Disalin!"
-                        : `Salin Gmail LIVE (${summary.liveCount})`}
+                        : `Salin yang Live saja (${summary.liveCount})`}
                     </Button>
 
                     <Button
@@ -830,6 +902,79 @@ export function CheckerView() {
                 title="Belum ada hasil pemeriksaan"
                 description="Tempel Gmail lalu tekan 'Mulai Live Checker'."
               />
+            </Reveal>
+          )}
+
+          {/* Riwayat 10 Cek Terakhir */}
+          {historyList.length > 0 && (
+            <Reveal delay={100}>
+              <Card className="rounded-3xl border border-white/10 bg-[#11131c]/88 backdrop-blur-2xl overflow-hidden shadow-xl">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-5 py-3.5">
+                  <div className="flex items-center gap-2">
+                    <History className="size-4 text-sky-400" />
+                    <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                      Riwayat {historyList.length} Cek Terakhir
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryList([]);
+                      try {
+                        localStorage.removeItem(CHECKER_HISTORY_KEY);
+                      } catch {}
+                    }}
+                    className="text-[0.7rem] font-semibold text-zinc-400 hover:text-rose-400 cursor-pointer"
+                  >
+                    Hapus Riwayat
+                  </button>
+                </div>
+
+                <div className="divide-y divide-white/10 max-h-72 overflow-y-auto">
+                  {historyList.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs hover:bg-white/[0.03]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-mono text-zinc-200 truncate max-w-xs sm:max-w-md">
+                          {entry.emails.slice(0, 2).join(", ")}
+                          {entry.emails.length > 2 ? ` +${entry.emails.length - 2} lainnya` : ""}
+                        </div>
+                        <div className="text-[0.68rem] text-zinc-500">
+                          {new Date(entry.createdAt).toLocaleDateString("id-ID", {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}{" "}
+                          · {entry.elapsedMs}ms
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[0.68rem] font-bold text-emerald-300">
+                          {entry.liveCount} Live
+                        </span>
+                        <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[0.68rem] font-bold text-sky-300">
+                          {entry.availableCount} Avail
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInput(entry.emails.slice(0, MAX_LINES).join("\n"));
+                            textareaRef.current?.focus();
+                            toast.info(`${entry.emails.length} email dimuat ulang ke kolom.`);
+                          }}
+                          className="rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-2.5 py-1 text-[0.68rem] font-bold text-zinc-200 cursor-pointer"
+                        >
+                          Muat Ulang
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
             </Reveal>
           )}
         </div>

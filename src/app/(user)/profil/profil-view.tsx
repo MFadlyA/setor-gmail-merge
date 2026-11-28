@@ -78,6 +78,13 @@ type UnifiedTransaction = {
   accountNumber?: string;
 };
 
+function formatDanaRecipient(accountName?: string | null): string {
+  const clean = String(accountName || "").trim();
+  if (!clean || clean === "-") return "";
+  const withoutPrefix = clean.replace(/^DNID\s+/i, "").trim();
+  return withoutPrefix || clean;
+}
+
 function TransactionRow({ record, index }: { record: UnifiedTransaction; index: number }) {
   const isWithdrawal = record.type === "withdrawal";
   const isRefund =
@@ -126,10 +133,13 @@ function TransactionRow({ record, index }: { record: UnifiedTransaction; index: 
         </span>
       )}
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <p className="truncate text-[0.82rem] font-semibold text-white">{record.title}</p>
-        <p className="mt-0.5 truncate text-[0.7rem] text-zinc-400">
-          {displayDescription} · {formatDateTime(record.createdAt)}
+        <p className="text-[0.72rem] text-zinc-300 break-words leading-snug">
+          {displayDescription}
+        </p>
+        <p className="text-[0.66rem] text-zinc-500">
+          {formatDateTime(record.createdAt)}
         </p>
       </div>
 
@@ -196,10 +206,11 @@ export function ProfilView() {
       });
     }
 
-    // Tambahkan penarikan lengkap dengan nama pemilik DANA hasil Account Inquiry
+    // Tambahkan penarikan lengkap dengan nama pemilik DANA hasil Account Inquiry (tanpa terpotong)
     for (const w of withdrawals) {
       const config = EWALLET_CONFIGS[(w.method || "DANA").toUpperCase() as EWalletMethod] || EWALLET_CONFIGS.DANA;
-      const ownerPart = w.accountName ? ` a/n ${w.accountName}` : "";
+      const recipientName = formatDanaRecipient(w.accountName);
+      const ownerPart = recipientName ? ` • Penerima: ${recipientName}` : "";
       list.push({
         id: `wd-${w.id}`,
         type: "withdrawal",

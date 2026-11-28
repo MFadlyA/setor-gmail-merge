@@ -27,9 +27,14 @@ export async function GET(req: NextRequest) {
 
   try {
     const cfg = getDanaConfig();
-    const [mda, schemaStatus] = await Promise.all([
+    const [mda, schemaStatus, wdRowsRes] = await Promise.all([
       checkMdaBalance(),
       checkDanaSchemaMigrated(),
+      supabaseAdmin
+        .from("withdrawals")
+        .select("id, user_id, amount, status, created_at, account_number, account_name, method")
+        .order("created_at", { ascending: false })
+        .limit(500),
     ]);
 
     let pendingReconcileCount = 0;
@@ -42,6 +47,52 @@ export async function GET(req: NextRequest) {
       pendingReconcileCount = count || 0;
     }
 
+    // Calculate WIB start of today (UTC+7)
+    const nowUtcMs = Date.now();
+    const wibOffsetMs = 7 * 60 * 60 * 1000;
+    const wibDate = new Date(nowUtcMs + wibOffsetMs);
+    const startOfTodayWibUtcMs =
+      Date.UTC(wibDate.getUTCFullYear(), wibDate.getUTCMonth(), wibDate.getUTCDate()) - wibOffsetMs;
+
+    const wdRows = Array.isArray(wdRowsRes.data) ? wdRowsRes.data : [];
+    let pendingManualAccCount = 0;
+    let pendingManualAccAmount = 0;
+    let autoTodayCount = 0;
+    let autoTodayAmount = 0;
+    let sumWdAmount = 0;
+    let countWdForAvg = 0;
+
+    for (const w of wdRows) {
+      const amt = Number(w.amount) || 0;
+      const st = String(w.status || "").toLowerCase();
+      const createdMs = w.created_at ? new Date(w.created_at).getTime() : 0;
+
+      if (amt > 0 && st !== "ditolak" && st !== "failed") {
+        sumWdAmount += amt;
+        countWdForAvg += 1;
+      }
+
+      if (st === "pending" || st === "diproses") {
+        if (amt > AUTO_DISBURSE_MAX_AMOUNT) {
+          pendingManualAccCount += 1;
+          pendingManualAccAmount += amt;
+        }
+      }
+
+      if (
+        createdMs >= startOfTodayWibUtcMs &&
+        amt > 0 &&
+        amt <= AUTO_DISBURSE_MAX_AMOUNT &&
+        (st === "berhasil" || st === "success" || st === "diproses")
+      ) {
+        autoTodayCount += 1;
+        autoTodayAmount += amt;
+      }
+    }
+
+    const avgWithdrawalAmount =
+      countWdForAvg > 0 ? Math.max(5000, Math.round(sumWdAmount / countWdForAvg)) : 10000;
+
     return NextResponse.json({
       success: true,
       config: {
@@ -53,6 +104,13 @@ export async function GET(req: NextRequest) {
       },
       mda,
       pendingReconcileCount,
+      liquidity: {
+        pendingManualAccCount,
+        pendingManualAccAmount,
+        autoTodayCount,
+        autoTodayAmount,
+        avgWithdrawalAmount,
+      },
       recentVerifiedRows: schemaStatus.recentVerifiedRows,
     });
   } catch (err: unknown) {

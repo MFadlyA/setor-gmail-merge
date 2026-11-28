@@ -15,6 +15,10 @@ import { StatusBadge } from "@/components/admin/ui/badge";
 import { Button } from "@/components/admin/ui/button";
 import { Modal } from "@/components/admin/ui/modal";
 import { Textarea } from "@/components/admin/ui/input";
+import {
+  DanaLiquidityPanel,
+  type DanaLiquidityMetrics,
+} from "@/components/admin/transactions/dana-liquidity-panel";
 import { adminFetch } from "@/lib/api-client";
 
 export default function TransactionsPage() {
@@ -39,6 +43,7 @@ export default function TransactionsPage() {
     balanceIdr?: number | null;
     error?: string | null;
     pendingReconcileCount?: number;
+    liquidity?: DanaLiquidityMetrics | null;
   }>({ loading: false, reconciling: false });
 
   const fetchMdaInfo = async () => {
@@ -66,6 +71,7 @@ export default function TransactionsPage() {
           balanceIdr: json.mda?.balanceIdr ?? null,
           error: mdaErr,
           pendingReconcileCount: json.pendingReconcileCount || 0,
+          liquidity: json.liquidity || null,
         }));
       } else {
         setMdaInfo((prev) => ({
@@ -184,60 +190,14 @@ export default function TransactionsPage() {
           <div>
             <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
               <ArrowLeftRight className="w-5 h-5 text-emerald-400" />
-              Manajemen Transaksi & Saldo
+              Manajemen Transaksi &amp; Likuiditas DANA
             </h2>
             <p className="text-xs text-zinc-400 mt-1">
-              Verifikasi penarikan saldo DANA (&gt; Rp10.000 butuh persetujuan Admin) dan pantau mutasi dompet secara real-time.
+              Verifikasi penarikan saldo DANA (&gt; Rp10.000 butuh persetujuan Admin) dan pantau kecukupan saldo MDA secara real-time.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs">
-              <span
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
-                  mdaInfo.env === "production"
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-amber-500/15 text-amber-300"
-                }`}
-              >
-                {mdaInfo.env || "sandbox"}
-              </span>
-              <span className="text-zinc-400">MDA:</span>
-              <span className="font-mono font-bold text-white">
-                {mdaInfo.loading ? (
-                  "Memuat..."
-                ) : typeof mdaInfo.balanceIdr === "number" ? (
-                  `Rp ${mdaInfo.balanceIdr.toLocaleString("id-ID")}`
-                ) : mdaInfo.error ? (
-                  <button
-                    type="button"
-                    onClick={() => fetchMdaInfo()}
-                    className="text-rose-400 hover:text-rose-300 underline decoration-dotted cursor-pointer font-sans font-semibold"
-                    title="Klik untuk memuat ulang saldo MDA"
-                  >
-                    {mdaInfo.error} (Coba Lagi)
-                  </button>
-                ) : mdaInfo.isConfigured === false ? (
-                  "Belum Aktif"
-                ) : (
-                  "-"
-                )}
-              </span>
-            </div>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleReconcileDana}
-              isLoading={mdaInfo.reconciling}
-              className="flex items-center gap-1.5 border-sky-500/30 text-sky-300"
-            >
-              <span>
-                Rekonsiliasi DANA
-                {mdaInfo.pendingReconcileCount ? ` (${mdaInfo.pendingReconcileCount})` : ""}
-              </span>
-            </Button>
-
             <Button
               variant="secondary"
               size="sm"
@@ -249,10 +209,28 @@ export default function TransactionsPage() {
               className="flex items-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-              <span>Refresh</span>
+              <span>Refresh Semua</span>
             </Button>
           </div>
         </div>
+
+        {/* Panel Likuiditas DANA */}
+        <DanaLiquidityPanel
+          loading={mdaInfo.loading}
+          reconciling={mdaInfo.reconciling}
+          env={mdaInfo.env}
+          isConfigured={mdaInfo.isConfigured}
+          balanceIdr={mdaInfo.balanceIdr}
+          error={mdaInfo.error}
+          pendingReconcileCount={mdaInfo.pendingReconcileCount}
+          liquidity={mdaInfo.liquidity}
+          onRefreshMda={fetchMdaInfo}
+          onReconcile={handleReconcileDana}
+          onFilterPendingWd={() => {
+            setTypeFilter("withdrawal");
+            setStatusFilter("pending");
+          }}
+        />
 
         {mdaInfo.schemaMigrated === false && (
           <div className="rounded-xl border border-amber-500/35 bg-amber-950/35 px-4 py-3 text-xs text-amber-200">

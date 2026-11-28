@@ -126,11 +126,21 @@ export function DashboardView() {
     userProfile,
     wallet,
     stats: userStats,
+    tickets,
     siteConfig,
     isWalletLoading,
     isStatsLoading,
     refreshWallet,
   } = useUserProfile();
+
+  const adminReplyBadgeCount = React.useMemo(() => {
+    let count = 0;
+    for (const t of tickets || []) {
+      const replies = Array.isArray(t.replies) ? t.replies : [];
+      if (replies.some((r) => r.from === "admin")) count += 1;
+    }
+    return count;
+  }, [tickets]);
 
   const handleMenuClick = (label: string, href: string) => {
     if (href.startsWith("/")) return;
@@ -344,6 +354,18 @@ export function DashboardView() {
               isLoading={isStatsLoading}
               onSelect={(id) => router.push(`/riwayat?status=${encodeURIComponent(id)}`)}
             />
+            {!isStatsLoading && userStats.total === 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-[#11131c]/85 px-4 py-2.5 text-xs text-zinc-300">
+                <span>Kamu belum setor dari akun ini.</span>
+                <Link
+                  href="/setor"
+                  className="inline-flex items-center gap-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 px-3 py-1 text-[0.72rem] font-bold text-sky-300 transition-colors"
+                >
+                  <span>Mulai Setor</span>
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+            )}
           </Reveal>
 
           {/* Quick menu grid */}
@@ -362,21 +384,53 @@ export function DashboardView() {
                     hoverShadow: "group-hover:shadow-sky-500/45",
                   };
 
+                  const badgeText =
+                    item.key === "checker"
+                      ? `${userStats.pending} dicek`
+                      : item.key === "laporan"
+                        ? adminReplyBadgeCount > 0
+                          ? `${adminReplyBadgeCount} balasan`
+                          : tickets.length > 0
+                            ? `${tickets.length} tiket`
+                            : "0 balasan"
+                        : item.key === "setor" && (userStats.bermasalah ?? 0) > 0
+                          ? `${userStats.bermasalah} tindakan`
+                          : null;
+
+                  const badgeTone =
+                    item.key === "laporan" && adminReplyBadgeCount > 0
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/35"
+                      : item.key === "setor" && (userStats.bermasalah ?? 0) > 0
+                        ? "bg-amber-500/20 text-amber-300 border-amber-400/35"
+                        : "bg-white/10 text-zinc-300 border-white/15";
+
                   const inner = (
                     <>
-                      <span
-                        className={cn(
-                          "flex size-12 items-center justify-center rounded-2xl text-white ring-1 ring-white/20 transition-all duration-300 ease-out group-hover:-translate-y-1 group-hover:scale-105 group-active:scale-95 sm:size-14 md:rounded-[1.2rem]",
-                          theme.bgGradient,
-                          theme.shadow,
-                          theme.hoverShadow,
+                      <div className="relative">
+                        <span
+                          className={cn(
+                            "flex size-12 items-center justify-center rounded-2xl text-white ring-1 ring-white/20 transition-all duration-300 ease-out group-hover:-translate-y-1 group-hover:scale-105 group-active:scale-95 sm:size-14 md:rounded-[1.2rem]",
+                            theme.bgGradient,
+                            theme.shadow,
+                            theme.hoverShadow,
+                          )}
+                        >
+                          <Icon
+                            className="size-5 sm:size-6 stroke-[2.2]"
+                            aria-hidden="true"
+                          />
+                        </span>
+                        {badgeText && (
+                          <span
+                            className={cn(
+                              "absolute -top-2 -right-3 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[0.6rem] font-extrabold leading-none backdrop-blur-md shadow-sm",
+                              badgeTone,
+                            )}
+                          >
+                            {badgeText}
+                          </span>
                         )}
-                      >
-                        <Icon
-                          className="size-5 sm:size-6 stroke-[2.2]"
-                          aria-hidden="true"
-                        />
-                      </span>
+                      </div>
                       <span className="mt-2.5 text-center text-[0.72rem] leading-tight font-extrabold text-white transition-colors duration-200 group-hover:text-sky-300 sm:text-[0.8rem]">
                         {item.label}
                       </span>
