@@ -338,6 +338,23 @@
   }
 }
 
+/* Sakuga VFX layout sizing helpers (uses official ::part & --sk-* CSS variables only) */
+sakuga-button.sk-btn-full {
+  display: block;
+  width: 100%;
+}
+
+sakuga-button.sk-btn-full::part(button) {
+  width: 100%;
+  text-align: center;
+}
+
+sakuga-slider.sk-slider-full {
+  display: block;
+  width: 100%;
+  --sk-slider-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

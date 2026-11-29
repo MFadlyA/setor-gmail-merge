@@ -16,7 +16,20 @@ import {
   Clock,
   Wrench,
   ArrowRight,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
 } from "lucide-react";
+import { SakugaSlider } from "@/components/ui/sakuga-controls";
+
+function formatShowcaseTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 // Register ScrollTrigger safely for React
 if (typeof window !== "undefined") {
@@ -358,8 +371,53 @@ export function CinematicFooter({
   const heroRightRef = useRef<HTMLDivElement>(null);
 
   const [feedIdx, setFeedIdx] = React.useState<number>(0);
+  const videoBoxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isVideoMuted, setIsVideoMuted] = React.useState<boolean>(false);
+  const [isVideoPlaying, setIsVideoPlaying] = React.useState<boolean>(true);
+  const [videoCurrentTime, setVideoCurrentTime] = React.useState<number>(0);
+  const [videoDuration, setVideoDuration] = React.useState<number>(0);
+  const [isVideoScrubbing, setIsVideoScrubbing] = React.useState<boolean>(false);
+
+  const toggleLandingVideoPlay = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  };
+
+  const toggleLandingVideoMute = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    if (!el.muted && el.volume === 0) {
+      el.volume = 1;
+    }
+    setIsVideoMuted(el.muted);
+  };
+
+  const applyLandingSeek = (val: number, scrubbing: boolean) => {
+    setIsVideoScrubbing(scrubbing);
+    setVideoCurrentTime(val);
+    if (videoRef.current && Number.isFinite(val)) {
+      videoRef.current.currentTime = val;
+    }
+  };
+
+  const handleLandingFullscreen = () => {
+    const box = videoBoxRef.current;
+    const vid = videoRef.current as any;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (box?.requestFullscreen) {
+      box.requestFullscreen().catch(() => {});
+    } else if (vid?.webkitEnterFullscreen) {
+      vid.webkitEnterFullscreen();
+    }
+  };
 
   const handleLogin = onPill1Click || onOpenLogin;
   const handleRegister = onPill2Click || onOpenRegister;
@@ -658,44 +716,136 @@ export function CinematicFooter({
               </div>
 
               {/* Center Main Card: Video Cara Kerja (1 border luar terang saja, autoplay + auto suara) */}
-              <div className="floating-showcase-card rounded-3xl overflow-hidden relative z-10 aspect-video bg-[#07080d]">
+              <div
+                ref={videoBoxRef}
+                className="floating-showcase-card rounded-3xl overflow-hidden relative z-10 bg-[#07080d]"
+              >
                 {youtubeEmbedUrl ? (
-                  <iframe
-                    src={youtubeEmbedUrl}
-                    title="Video Cara Kerja Setor Gmail"
-                    className="h-full w-full block"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
+                  <div className="aspect-video w-full">
+                    <iframe
+                      src={youtubeEmbedUrl}
+                      title="Video Cara Kerja Setor Gmail"
+                      className="h-full w-full block"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
                 ) : (
                   <>
-                    <video
-                      ref={videoRef}
-                      key={videoUrl}
-                      src={videoUrl}
-                      controls
-                      autoPlay
-                      loop
-                      playsInline
-                      preload="auto"
-                      onVolumeChange={(e) => setIsVideoMuted(e.currentTarget.muted)}
-                      className="h-full w-full object-cover block"
-                    />
-                    {isVideoMuted && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!videoRef.current) return;
-                          videoRef.current.muted = false;
-                          videoRef.current.volume = 1;
-                          videoRef.current.play().catch(() => {});
-                          setIsVideoMuted(false);
+                    <div
+                      className="relative aspect-video w-full cursor-pointer bg-black"
+                      onClick={toggleLandingVideoPlay}
+                    >
+                      <video
+                        ref={videoRef}
+                        key={videoUrl}
+                        src={videoUrl}
+                        autoPlay
+                        loop
+                        playsInline
+                        preload="auto"
+                        onLoadedMetadata={(e) => {
+                          if (Number.isFinite(e.currentTarget.duration)) {
+                            setVideoDuration(e.currentTarget.duration);
+                          }
                         }}
-                        className="absolute bottom-14 right-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-sky-400/50 px-3 py-1.5 text-[11px] font-bold text-sky-200 backdrop-blur-md shadow-lg transition-all cursor-pointer"
-                      >
-                        <span>🔊 Aktifkan Suara</span>
-                      </button>
-                    )}
+                        onDurationChange={(e) => {
+                          if (Number.isFinite(e.currentTarget.duration)) {
+                            setVideoDuration(e.currentTarget.duration);
+                          }
+                        }}
+                        onTimeUpdate={(e) => {
+                          if (!isVideoScrubbing) {
+                            setVideoCurrentTime(e.currentTarget.currentTime);
+                          }
+                        }}
+                        onPlay={() => setIsVideoPlaying(true)}
+                        onPause={() => setIsVideoPlaying(false)}
+                        onVolumeChange={(e) => setIsVideoMuted(e.currentTarget.muted)}
+                        className="h-full w-full object-cover block"
+                      />
+                      {isVideoMuted && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!videoRef.current) return;
+                            videoRef.current.muted = false;
+                            videoRef.current.volume = 1;
+                            videoRef.current.play().catch(() => {});
+                            setIsVideoMuted(false);
+                          }}
+                          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-sky-400/50 px-3 py-1.5 text-[11px] font-bold text-sky-200 backdrop-blur-md shadow-lg transition-all cursor-pointer"
+                        >
+                          <span>🔊 Aktifkan Suara</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="bg-[#0b0e17] border-t border-white/10 px-3 sm:px-4 py-2 space-y-1">
+                      <SakugaSlider
+                        label="Geser timeline video cara kerja"
+                        min={0}
+                        max={videoDuration > 0 ? Number(videoDuration.toFixed(2)) : 60}
+                        step={0.1}
+                        value={Number(videoCurrentTime.toFixed(1))}
+                        unit=""
+                        hideValueBubble
+                        onValueInput={(val) => applyLandingSeek(val, true)}
+                        onValueChange={(val) => applyLandingSeek(val, false)}
+                        className="sk-slider-full"
+                      />
+                      <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={toggleLandingVideoPlay}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-white transition-colors cursor-pointer"
+                            aria-label={isVideoPlaying ? "Jeda video" : "Putar video"}
+                            title={isVideoPlaying ? "Pause" : "Play"}
+                          >
+                            {isVideoPlaying ? (
+                              <Pause className="size-4" />
+                            ) : (
+                              <Play className="size-4 fill-white" />
+                            )}
+                          </button>
+                          <span className="font-mono text-[11px] sm:text-xs text-zinc-300 tabular-nums">
+                            <strong className="text-white">
+                              {formatShowcaseTime(videoCurrentTime)}
+                            </strong>
+                            <span className="text-zinc-500">
+                              {" "}
+                              / {formatShowcaseTime(videoDuration || 0)}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={toggleLandingVideoMute}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                            aria-label={isVideoMuted ? "Nyalakan suara" : "Bisukan suara"}
+                            title={isVideoMuted ? "Nyalakan suara" : "Bisukan suara"}
+                          >
+                            {isVideoMuted ? (
+                              <VolumeX className="size-4 text-rose-400" />
+                            ) : (
+                              <Volume2 className="size-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleLandingFullscreen}
+                            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                            aria-label="Layar penuh"
+                            title="Layar penuh"
+                          >
+                            <Maximize className="size-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </>
                 )}
               </div>

@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import {
   ShieldCheck,
   ClipboardCopy,
-  Play,
   Trash2,
   Inbox,
   Copy,
@@ -22,6 +21,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { SakugaButton, type SakugaButtonHandle } from "@/components/ui/sakuga-controls";
 import { StatusBadge } from "@/components/ui/status";
 import { EmptyState, PageShell, Reveal } from "@/components/layout/page-shell";
 import { splitLines } from "@/lib/email";
@@ -78,6 +78,7 @@ export function CheckerView() {
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const startButtonRef = React.useRef<SakugaButtonHandle | null>(null);
 
   React.useEffect(() => {
     try {
@@ -197,6 +198,7 @@ export function CheckerView() {
       setEngineUsed(data.engine || "HTTPS_PORT_443");
       setTotalElapsedMs(typeof data.total_elapsed_ms === "number" ? data.total_elapsed_ms : Date.now() - t0);
       setIsRunning(false);
+      startButtonRef.current?.done();
 
       // Sync LIVE / AVAILABLE statuses into localStorage map for Setor page
       const statusMap = { ...getStoredCheckStatusMap() };
@@ -542,37 +544,24 @@ export function CheckerView() {
                   </span>
                 </div>
 
-                <div className="flex flex-col gap-2.5 sm:flex-row pt-1">
-                  <Button
-                    size="lg"
-                    fullWidth
-                    isLoading={isRunning}
-                    disabled={!isCheckerServiceActive}
-                    onClick={handleStart}
-                    leftIcon={
-                      isRunning ? undefined : (
-                        <Play className="size-4 fill-current" aria-hidden="true" />
-                      )
-                    }
-                    className="btn-shimmer bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-extrabold rounded-2xl border border-sky-400/30 shadow-lg shadow-sky-500/25 active:scale-[0.99] transition-all cursor-pointer"
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center pt-2">
+                  <SakugaButton
+                    ref={startButtonRef}
+                    disabled={!isCheckerServiceActive || isRunning}
+                    onClick={() => void handleStart()}
+                    className="sk-btn-full sm:flex-1"
                   >
                     {isRunning ? `Memeriksa ${lineCount} Gmail...` : "Mulai Live Checker"}
-                  </Button>
-                  <button
-                    type="button"
-                    onClick={handleReset}
+                  </SakugaButton>
+                  <SakugaButton
+                    variant="secondary"
                     disabled={isRunning || (!input && !hasRun)}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-2 h-12 px-6 text-sm font-bold rounded-2xl border transition-all active:scale-95 shadow-sm sm:w-auto shrink-0 select-none cursor-pointer",
-                      isRunning || (!input && !hasRun)
-                        ? "border-white/10 bg-white/5 text-zinc-500 cursor-not-allowed opacity-40 active:scale-100"
-                        : "border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 hover:border-rose-500/50 text-rose-300 hover:text-rose-200"
-                    )}
+                    onClick={handleReset}
                     title="Hapus / Bersihkan kolom"
+                    className="sk-btn-full sm:w-auto shrink-0"
                   >
-                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-                    <span>Reset</span>
-                  </button>
+                    Reset
+                  </SakugaButton>
                 </div>
               </CardContent>
             </Card>

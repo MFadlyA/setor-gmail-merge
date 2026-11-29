@@ -110,6 +110,11 @@ export default function RootLayout({
       lang="id"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
     >
+      <head>
+        <script src="/toggle.js" defer></script>
+        <script src="/button.js" defer></script>
+        <script src="/slider.js" defer></script>
+      </head>
       <body className="min-h-full bg-zinc-950 text-zinc-100 font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
         <script
           type="application/ld+json"

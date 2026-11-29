@@ -88,8 +88,7 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
       `/riwayat — 5 setoran/penarikan terakhir`,
       `/lapor &lt;pesan&gt; — kirim laporan ke Admin`,
       `/harga — harga setoran &amp; cara penarikan`,
-      `/faq — tanya jawab &amp; rules`,
-      `/unlink — putuskan akun website`
+      `/faq — tanya jawab &amp; rules`
     );
   } else {
     lines.push(

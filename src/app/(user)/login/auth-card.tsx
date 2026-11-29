@@ -15,8 +15,8 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
-import { Tabs } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { SakugaToggle } from "@/components/ui/sakuga-controls";
 import { Input, PasswordInput } from "@/components/ui/input";
 import { PasswordStrength, type PasswordRule } from "@/components/ui/password-strength";
 import { GoogleButton } from "./google-button";
@@ -44,11 +44,6 @@ const registerPasswordRules: PasswordRule[] = [
 ];
 
 const registerPasswordLabels = ["Kosong", "Lemah", "Cukup", "Bagus", "Kuat"];
-
-const tabs = [
-  { value: "login" as const, label: "Masuk" },
-  { value: "register" as const, label: "Daftar" },
-];
 
 export interface AuthCardProps {
   onSuccess?: () => void;
@@ -445,15 +440,36 @@ export function AuthCard({
         </div>
       ) : (
         <>
-          <Tabs
-            items={tabs}
-            value={mode}
-            onValueChange={switchMode}
-            className="mb-6 bg-zinc-900/90 border border-zinc-800 p-1 rounded-full"
-            indicatorClassName="bg-zinc-800 border border-white/10 shadow-md"
-            activeClassName="text-white font-bold"
-            inactiveClassName="text-zinc-400 hover:text-zinc-200 font-medium"
-          />
+          <div className="mb-6 flex items-center justify-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-4 py-2">
+            <button
+              type="button"
+              onClick={() => switchMode("login")}
+              className={`text-sm transition-colors cursor-pointer ${
+                mode === "login"
+                  ? "font-bold text-white"
+                  : "font-medium text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Masuk
+            </button>
+            <SakugaToggle
+              label="Beralih antara Masuk dan Daftar"
+              checked={mode === "register"}
+              onCheckedChange={(checked) => switchMode(checked ? "register" : "login")}
+              style={{ margin: "18px 16px 12px" }}
+            />
+            <button
+              type="button"
+              onClick={() => switchMode("register")}
+              className={`text-sm transition-colors cursor-pointer ${
+                mode === "register"
+                  ? "font-bold text-white"
+                  : "font-medium text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Daftar
+            </button>
+          </div>
 
           <div className="mb-4">
             <div className="grid grid-cols-2 gap-2.5">

@@ -10,6 +10,7 @@ import {
   RotateCcw,
   RotateCw,
 } from "lucide-react";
+import { SakugaSlider } from "@/components/ui/sakuga-controls";
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -83,8 +84,8 @@ export function SeekableVideoPlayer({ src }: { src: string }) {
     setCurrentTime(next);
   };
 
-  const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
+  const applySeekValue = (val: number, scrubbing: boolean) => {
+    setIsScrubbing(scrubbing);
     setCurrentTime(val);
     if (videoRef.current && Number.isFinite(val)) {
       videoRef.current.currentTime = val;
@@ -102,8 +103,6 @@ export function SeekableVideoPlayer({ src }: { src: string }) {
       vid.webkitEnterFullscreen();
     }
   };
-
-  const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   const activeChapterStep = React.useMemo(() => {
     for (let i = TUTORIAL_2FA_CHAPTERS.length - 1; i >= 0; i--) {
@@ -157,27 +156,19 @@ export function SeekableVideoPlayer({ src }: { src: string }) {
         </div>
 
         {/* Custom Interactive Timeline & Controls */}
-        <div className="bg-[#0b0e17] border-t border-white/10 px-3 sm:px-4 py-2.5 space-y-2">
-          <div className="relative flex items-center w-full h-5">
-            <div className="pointer-events-none absolute inset-x-0 h-1.5 rounded-full bg-white/15 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-sky-400 to-indigo-500 rounded-full"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-            <input
-              type="range"
+        <div className="bg-[#0b0e17] border-t border-white/10 px-3 sm:px-4 py-2.5 space-y-1.5">
+          <div className="relative flex items-center w-full">
+            <SakugaSlider
+              label="Geser atau klik untuk memilih detik video"
               min={0}
-              max={duration > 0 ? duration : 90.92}
+              max={duration > 0 ? Number(duration.toFixed(2)) : 90.92}
               step={0.1}
-              value={currentTime}
-              onPointerDown={() => setIsScrubbing(true)}
-              onPointerUp={() => setIsScrubbing(false)}
-              onTouchStart={() => setIsScrubbing(true)}
-              onTouchEnd={() => setIsScrubbing(false)}
-              onChange={handleSeekChange}
-              aria-label="Geser atau klik untuk memilih detik video"
-              className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-sky-400 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(56,189,248,0.8)] [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-sky-400 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
+              value={Number(currentTime.toFixed(1))}
+              unit=""
+              hideValueBubble
+              onValueInput={(val) => applySeekValue(val, true)}
+              onValueChange={(val) => applySeekValue(val, false)}
+              className="sk-slider-full"
             />
           </div>
 
