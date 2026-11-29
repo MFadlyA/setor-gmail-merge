@@ -8,6 +8,9 @@ import { runTelegramCronTasksSafe } from "@/lib/telegram-bot/admin";
 
 export const dynamic = "force-dynamic";
 
+// Retensi 90 hari sesuai spek Log Aktivitas User (ubah di satu tempat ini saja)
+const USER_ACTIVITY_RETENTION_DAYS = 90;
+
 function resolveCronSigningKey(): string {
   return (
     readServerEnv("CRON_SECRET") ||
@@ -122,10 +125,39 @@ async function handleCron(req: NextRequest) {
       }
     }
 
+    // Prune `user_activity_logs` older than USER_ACTIVITY_RETENTION_DAYS (non-blocking)
+    let prunedActivityLogsCount: number | null = null;
+    try {
+      const activityCutoffIso = new Date(
+        Date.now() - USER_ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const { count, error: actPruneErr } = await supabaseAdmin
+        .from("user_activity_logs")
+        .delete({ count: "exact" })
+        .lt("created_at", activityCutoffIso);
+
+      if (actPruneErr) {
+        if (!/does not exist|relation/i.test(actPruneErr.message || "")) {
+          console.warn("[CRON_PRUNE_USER_ACTIVITY_LOGS_ERROR]", actPruneErr.message);
+        }
+      } else {
+        prunedActivityLogsCount = count ?? 0;
+        console.log(
+          `[CRON] Pruned ${prunedActivityLogsCount} user_activity_logs rows older than ${USER_ACTIVITY_RETENTION_DAYS} days.`
+        );
+      }
+    } catch (actPruneEx) {
+      console.warn(
+        "[CRON_PRUNE_USER_ACTIVITY_LOGS_EXCEPTION]",
+        actPruneEx instanceof Error ? actPruneEx.message : String(actPruneEx)
+      );
+    }
+
     response = NextResponse.json(
       {
         ...summary,
         prunedWebhookLogsCount,
+        prunedActivityLogsCount,
       },
       { status: 200 }
     );
