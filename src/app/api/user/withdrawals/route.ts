@@ -4,6 +4,7 @@ import { checkRateLimit as checkIpRateLimit, getClientIp } from "@/lib/security/
 import { validateCsrf } from "@/lib/security/csrf";
 import { sanitizeErrorMessage } from "@/lib/security";
 import { executeUserWithdrawal } from "@/lib/dana/execute-withdrawal";
+import { logUserActivity, maskDanaDestination } from "@/lib/security/activity-logger";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +78,26 @@ export async function POST(req: NextRequest) {
       country,
       userAgent,
     });
+
+    if (res.payload?.success) {
+      await logUserActivity({
+        event: "WITHDRAWAL_REQUESTED",
+        actorId: user.id,
+        actorEmail: user.email || null,
+        targetId: typeof res.payload.id === "string" ? res.payload.id : null,
+        targetType: "withdrawal",
+        ip: clientIp,
+        country,
+        userAgent,
+        details: {
+          withdrawal_id: res.payload.id || null,
+          amount: Number(body.amount) || 0,
+          method: String(body.method || "DANA"),
+          destination_masked: maskDanaDestination(body.accountNumber),
+          status: res.payload.status || null,
+        },
+      });
+    }
 
     return NextResponse.json(res.payload, { status: res.status });
   } catch (err) {

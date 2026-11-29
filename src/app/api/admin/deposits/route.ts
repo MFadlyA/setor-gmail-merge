@@ -3,6 +3,7 @@ import { supabaseAdmin, fetchAllRows } from "@/lib/supabase/admin";
 import { requireAdminAuth, type AdminAuthResult } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { logUserActivity } from "@/lib/security/activity-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
 import {
   isAcceptedDepositStatus,
@@ -326,6 +327,24 @@ async function updateSingleDepositStatus(params: {
       prevStatus,
       newStatus: canonicalStatus,
       adminNote,
+    },
+  });
+
+  await logUserActivity({
+    event: "DEPOSIT_DECIDED",
+    actorId: auth.user?.id || null,
+    actorEmail: auth.user?.email || null,
+    targetId: id,
+    targetType: "deposit",
+    ip: auth.clientIp,
+    country: auth.country,
+    details: {
+      deposit_id: id,
+      user_id: deposit.user_id || null,
+      gmail: deposit.gmail || null,
+      prev_status: prevStatus,
+      new_status: canonicalStatus,
+      amount: Number(deposit.amount) || 0,
     },
   });
 

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readServerEnv } from "@/lib/supabase/admin";
-import { checkRateLimit } from "@/lib/security/rate-limiter";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
 import { sanitizeErrorMessage } from "@/lib/security";
+import { logUserActivity } from "@/lib/security/activity-logger";
 import {
   findOrCreateTelegramSupabaseUser,
   verifyTelegramWebAppInitData,
@@ -74,6 +75,24 @@ export async function POST(req: NextRequest) {
       const priceText = formatRupiah(result.payload.pricePerAccount || 1500);
       const count = result.payload.insertedCount;
       const chatId = verified.identity.id;
+
+      await logUserActivity({
+        event: "MINIAPP_DEPOSIT_CREATED",
+        actorId: provisioned.userId,
+        actorEmail: provisioned.email || null,
+        targetId: result.payload.insertedIds?.[0] || null,
+        targetType: "deposit",
+        ip: getClientIp(req),
+        country: req.headers.get("cf-ipcountry") || null,
+        userAgent: req.headers.get("user-agent") || null,
+        details: {
+          deposit_ids: result.payload.insertedIds || [],
+          count,
+          category: result.payload.categoryId || null,
+          amount: (Number(result.payload.pricePerAccount) || 0) * count,
+          source: "telegram_miniapp",
+        },
+      });
 
       runInBackground(() =>
         sendBotMessage(

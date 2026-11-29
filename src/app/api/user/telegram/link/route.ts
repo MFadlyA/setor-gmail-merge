@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { validateCsrf } from "@/lib/security/csrf";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { logUserActivity } from "@/lib/security/activity-logger";
 import { sanitizeErrorMessage } from "@/lib/security";
 import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
 import { escapeHtml } from "@/lib/telegram-bot/format";
@@ -163,6 +164,18 @@ export async function POST(req: NextRequest) {
       details: { action: "LINK" },
     });
 
+    await logUserActivity({
+      event: "TELEGRAM_LINKED",
+      actorId: auth.user.id,
+      actorEmail: auth.user.email,
+      targetId: auth.user.id,
+      targetType: "user",
+      ip: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+      userAgent: req.headers.get("user-agent") || null,
+      details: { telegram_chat_id: chatId },
+    });
+
     const displayName = escapeHtml(
       updatedProfile?.name || auth.user.email?.split("@")[0] || "Pengguna"
     );
@@ -289,6 +302,18 @@ export async function DELETE(req: NextRequest) {
       ip: getClientIp(req),
       country: req.headers.get("cf-ipcountry") || null,
       details: { action: "UNLINK" },
+    });
+
+    await logUserActivity({
+      event: "TELEGRAM_UNLINKED",
+      actorId: auth.user.id,
+      actorEmail: auth.user.email,
+      targetId: auth.user.id,
+      targetType: "user",
+      ip: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+      userAgent: req.headers.get("user-agent") || null,
+      details: { telegram_chat_id: oldChatId },
     });
 
     if (oldChatId) {

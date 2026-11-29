@@ -1,5 +1,6 @@
 import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { checkRateLimitByKey } from "@/lib/security/rate-limiter";
+import { logUserActivity } from "@/lib/security/activity-logger";
 import {
   isValidStrictGmail,
   MAX_INSTANT_WITHDRAWAL,
@@ -1307,6 +1308,15 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
       const ok = await unlinkChat(chatId);
       if (ok) {
+        await logUserActivity({
+          event: "TELEGRAM_UNLINKED",
+          actorId: profile.id,
+          actorEmail: null,
+          targetId: profile.id,
+          targetType: "user",
+          ip: "telegram-bot",
+          details: { telegram_chat_id: String(chatId), source: "telegram_bot" },
+        });
         await sendBotMessage(
           chatId,
           `🔌 Akun diputus dari bot ini. Ketik /start kapan saja untuk menghubungkan lagi.`

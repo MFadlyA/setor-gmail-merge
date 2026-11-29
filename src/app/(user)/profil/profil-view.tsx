@@ -299,9 +299,18 @@ export function ProfilView() {
                 type="button"
                 onClick={async () => {
                   try {
+                    const logoutHeaders: Record<string, string> = {
+                      "X-Requested-With": "XMLHttpRequest",
+                    };
+                    if (supabase) {
+                      const { data: sessionData } = await supabase.auth.getSession();
+                      if (sessionData?.session?.access_token) {
+                        logoutHeaders.Authorization = `Bearer ${sessionData.session.access_token}`;
+                      }
+                    }
                     await fetch("/api/auth/logout", {
                       method: "POST",
-                      headers: { "X-Requested-With": "XMLHttpRequest" },
+                      headers: logoutHeaders,
                     }).catch(() => {});
                     if (supabase) {
                       await supabase.auth.signOut();

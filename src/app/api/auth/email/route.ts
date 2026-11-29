@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
+import { logUserActivity } from "@/lib/security/activity-logger";
 
 const reject = (error: string, status: number) => NextResponse.json({ error }, { status });
 
@@ -42,6 +43,19 @@ export async function POST(req: NextRequest) {
     if (error) return reject(error.message, error.status || 400);
     const session = data.session;
     if (!session && action === "login") return reject("Sesi masuk tidak tersedia.", 401);
+    if (session) {
+      await logUserActivity({
+        event: "LOGIN_SUCCESS",
+        actorId: data.user?.id || null,
+        actorEmail: data.user?.email || email.trim().toLowerCase(),
+        targetId: data.user?.id || null,
+        targetType: "user",
+        ip: getClientIp(req),
+        country: req.headers.get("cf-ipcountry") || null,
+        userAgent: req.headers.get("user-agent") || null,
+        details: { provider: "email", action },
+      });
+    }
     return NextResponse.json({ session: session && { access_token: session.access_token, refresh_token: session.refresh_token } },
       { headers: { "Cache-Control": "private, no-store" } });
   } catch {

@@ -3,6 +3,7 @@ import { readServerEnv } from "@/lib/supabase/admin";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { logUserActivity } from "@/lib/security/activity-logger";
 import {
   findOrCreateTelegramSupabaseUser,
   issueSupabaseSessionForEmail,
@@ -79,6 +80,21 @@ async function processTelegramAuth(
     details: {
       provider: "telegram",
       telegramId: verified.identity.id,
+    },
+  });
+
+  await logUserActivity({
+    event: "LOGIN_SUCCESS",
+    actorId: provisioned.userId,
+    actorEmail: provisioned.email,
+    targetId: provisioned.userId,
+    targetType: "user",
+    ip: clientIp,
+    country,
+    userAgent,
+    details: {
+      provider: "telegram",
+      telegram_chat_id: verified.identity.id,
     },
   });
 

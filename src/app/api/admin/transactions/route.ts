@@ -3,6 +3,7 @@ import { supabaseAdmin, fetchAllRows } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString, sanitizeNumber } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { logUserActivity, maskDanaDestination } from "@/lib/security/activity-logger";
 import { isDanaConfigured } from "@/lib/dana/client";
 import {
   checkMdaBalance,
@@ -451,6 +452,26 @@ export async function PATCH(req: NextRequest) {
             },
           });
 
+          await logUserActivity({
+            event: "WITHDRAWAL_DECIDED",
+            actorId: auth.user?.id || null,
+            actorEmail: auth.user?.email || null,
+            targetId: id,
+            targetType: "withdrawal",
+            ip: auth.clientIp,
+            country: auth.country,
+            details: {
+              withdrawal_id: id,
+              user_id: wd.user_id || null,
+              prev_status: prevWdStatus,
+              new_status: "berhasil",
+              amount: Number(wd.amount) || 0,
+              net_amount: netAmountToSend,
+              destination_masked: maskDanaDestination(wd.account_number),
+              mode: "dana_disburse",
+            },
+          });
+
           notifyUserWithdrawalResult({
             userId: String(wd.user_id),
             withdrawalId: id,
@@ -591,6 +612,24 @@ export async function PATCH(req: NextRequest) {
           adminNote,
           userId: wd.user_id,
           amount: wd.amount,
+        },
+      });
+
+      await logUserActivity({
+        event: "WITHDRAWAL_DECIDED",
+        actorId: auth.user?.id || null,
+        actorEmail: auth.user?.email || null,
+        targetId: id,
+        targetType: "withdrawal",
+        ip: auth.clientIp,
+        country: auth.country,
+        details: {
+          withdrawal_id: id,
+          user_id: wd.user_id || null,
+          prev_status: prevWdStatus,
+          new_status: mapped.wd,
+          amount: Number(wd.amount) || 0,
+          destination_masked: maskDanaDestination(wd.account_number),
         },
       });
 

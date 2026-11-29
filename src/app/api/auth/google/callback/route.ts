@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
+import { getClientIp } from "@/lib/security/rate-limiter";
+import { logUserActivity } from "@/lib/security/activity-logger";
 
 export const dynamic = "force-dynamic";
 
@@ -123,6 +125,18 @@ export async function GET(req: NextRequest) {
         maxAge: 3600,
       });
     }
+
+    await logUserActivity({
+      event: "LOGIN_SUCCESS",
+      actorId: sbJson?.user?.id || null,
+      actorEmail: userEmail || null,
+      targetId: sbJson?.user?.id || null,
+      targetType: "user",
+      ip: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+      userAgent: req.headers.get("user-agent") || null,
+      details: { provider: "google" },
+    });
 
     return response;
   } catch (err: any) {
