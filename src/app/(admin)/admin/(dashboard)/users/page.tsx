@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Users,
   Search,
@@ -11,6 +12,7 @@ import {
   CheckCircle2,
   Copy,
   Check,
+  Activity,
 } from "lucide-react";
 import { Card } from "@/components/admin/ui/card";
 import { Badge } from "@/components/admin/ui/badge";
@@ -462,6 +464,18 @@ export default function UserManagementPage() {
                     {/* Aksi Admin (Tanpa Tombol Hapus Pengguna) */}
                     <td className="py-3.5 px-4 border-b border-zinc-800/80 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        {/* Lihat Aktivitas User */}
+                        <Link
+                          href={`/admin/audit-logs?tab=activity&actor=${encodeURIComponent(
+                            u.email || u.id
+                          )}`}
+                          title="Lihat aktivitas user ini"
+                          className="px-2 py-1 text-[11px] bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded-lg inline-flex items-center gap-1 font-medium transition-colors"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                          <span>Aktivitas</span>
+                        </Link>
+
                         {/* Edit Saldo */}
                         <Button
                           variant="secondary"
