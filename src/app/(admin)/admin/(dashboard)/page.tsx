@@ -27,6 +27,7 @@ import {
   Filter,
 } from "lucide-react";
 import { StatusBadge } from "@/components/admin/ui/badge";
+import { CustomSelect } from "@/components/ui/custom-select";
 import {
   MaskedPasswordCell,
   logAdminCredentialAction,
@@ -1470,31 +1471,26 @@ export default function DashboardOverviewPage() {
                     </div>
 
                     {/* Filter Alasan Butuh Tindakan (sourced from deposits.status) */}
-                    <div className="relative flex items-center">
-                      <Filter className="w-3.5 h-3.5 text-amber-400 absolute left-2.5 pointer-events-none" />
-                      <select
-                        value={depositReasonFilter}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDepositReasonFilter(val);
-                          if (val !== "all" && depositStatusFilter !== "problematic") {
-                            setDepositStatusFilter("problematic");
-                          }
-                        }}
-                        aria-label="Filter Alasan Butuh Tindakan"
-                        className={`rounded-xl border pl-7 pr-2.5 py-1.5 text-xs focus:outline-none cursor-pointer ${
-                          depositReasonFilter !== "all"
-                            ? "bg-amber-950/35 border-amber-500/45 text-amber-200 font-semibold"
-                            : "bg-zinc-950/80 border-zinc-800 text-zinc-200"
-                        }`}
-                      >
-                        {depositReasonOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value} className="bg-zinc-900 text-zinc-100">
-                            {opt.value === "all" ? "Semua Alasan" : `Alasan: ${opt.label}`}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <CustomSelect
+                      ariaLabel="Filter Alasan Butuh Tindakan"
+                      value={depositReasonFilter}
+                      onChange={(val) => {
+                        setDepositReasonFilter(val);
+                        if (val !== "all" && depositStatusFilter !== "problematic") {
+                          setDepositStatusFilter("problematic");
+                        }
+                      }}
+                      icon={<Filter className="w-3.5 h-3.5 text-amber-400" />}
+                      options={depositReasonOptions.map((opt) => ({
+                        value: opt.value,
+                        label: opt.value === "all" ? "Semua Alasan" : `Alasan: ${opt.label}`,
+                      }))}
+                      triggerClassName={
+                        depositReasonFilter !== "all"
+                          ? "bg-amber-950/35 border-amber-500/45 text-amber-200 font-semibold py-1.5 px-3 focus:ring-amber-500/40"
+                          : "bg-zinc-950/80 border-zinc-800 text-zinc-200 py-1.5 px-3"
+                      }
+                    />
 
                     <button type="button" disabled={isLoading || !filteredDepositsList.length} onClick={() => downloadDepositQueue(filteredDepositsList)}
                       className="rounded-xl border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-40">

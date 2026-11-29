@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SakugaToggle } from "@/components/ui/sakuga-controls";
+import { SakugaTabs } from "@/components/ui/sakuga-controls";
 import { Input, PasswordInput } from "@/components/ui/input";
 import { PasswordStrength, type PasswordRule } from "@/components/ui/password-strength";
 import { GoogleButton } from "./google-button";
@@ -440,35 +440,17 @@ export function AuthCard({
         </div>
       ) : (
         <>
-          <div className="mb-6 flex items-center justify-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-4 py-2">
-            <button
-              type="button"
-              onClick={() => switchMode("login")}
-              className={`text-sm transition-colors cursor-pointer ${
-                mode === "login"
-                  ? "font-bold text-white"
-                  : "font-medium text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Masuk
-            </button>
-            <SakugaToggle
-              label="Beralih antara Masuk dan Daftar"
-              checked={mode === "register"}
-              onCheckedChange={(checked) => switchMode(checked ? "register" : "login")}
-              style={{ margin: "18px 16px 12px" }}
+          <div className="mb-6">
+            <SakugaTabs
+              label="Mode autentikasi"
+              options={[
+                { value: "login", label: "Masuk" },
+                { value: "register", label: "Daftar" },
+              ]}
+              value={mode === "register" ? "register" : "login"}
+              onValueChange={(val) => switchMode(val === "register" ? "register" : "login")}
+              className="sk-tabs-full"
             />
-            <button
-              type="button"
-              onClick={() => switchMode("register")}
-              className={`text-sm transition-colors cursor-pointer ${
-                mode === "register"
-                  ? "font-bold text-white"
-                  : "font-medium text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Daftar
-            </button>
           </div>
 
           <div className="mb-4">

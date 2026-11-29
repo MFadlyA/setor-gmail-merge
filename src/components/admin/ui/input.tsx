@@ -1,4 +1,7 @@
+"use client";
+
 import React from "react";
+import { CustomSelect } from "@/components/ui/custom-select";
 
 export interface InputProps
   extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -95,22 +98,39 @@ export function Textarea({
   );
 }
 
-export interface SelectProps
-  extends React.SelectHTMLAttributes<HTMLSelectElement> {
+export interface SelectProps {
   label?: string;
   error?: string;
   options: { label: string; value: string | number }[];
+  value?: string | number;
+  defaultValue?: string | number;
+  onChange?: (event: { target: { value: string } }) => void;
+  onValueChange?: (value: string) => void;
+  className?: string;
+  id?: string;
+  disabled?: boolean;
 }
 
 export function Select({
   label,
   error,
   options,
+  value,
+  defaultValue,
+  onChange,
+  onValueChange,
   className = "",
   id,
-  ...props
+  disabled,
 }: SelectProps) {
   const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, "-") : undefined);
+  const normalizedOptions = options.map((o) => ({
+    value: String(o.value),
+    label: o.label,
+  }));
+  const currentValue = String(
+    value ?? defaultValue ?? normalizedOptions[0]?.value ?? ""
+  );
 
   return (
     <div className="w-full space-y-1.5">
@@ -122,19 +142,21 @@ export function Select({
           {label}
         </label>
       )}
-      <select
+      <CustomSelect
         id={inputId}
-        className={`w-full bg-zinc-950/70 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all ${
+        value={currentValue}
+        disabled={disabled}
+        ariaLabel={label}
+        onChange={(next) => {
+          onValueChange?.(next);
+          onChange?.({ target: { value: next } });
+        }}
+        options={normalizedOptions}
+        className="w-full"
+        triggerClassName={`bg-zinc-950/70 border-zinc-800 rounded-lg py-2 text-sm text-zinc-100 ${
           error ? "border-rose-500" : ""
         } ${className}`}
-        {...props}
-      >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value} className="bg-zinc-900 text-zinc-100">
-            {opt.label}
-          </option>
-        ))}
-      </select>
+      />
       {error && <p className="text-xs text-rose-400">{error}</p>}
     </div>
   );

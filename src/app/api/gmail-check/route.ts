@@ -232,6 +232,18 @@ async function lookupKnownLiveEmails(normalizedEmails: string[]): Promise<Set<st
   return known;
 }
 
+function extractBearerOrCookieToken(req: NextRequest): string | null {
+  const authHeader = req.headers.get("authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return (
+    req.cookies.get("sb-access-token")?.value ||
+    req.cookies.get("sb-auth-token")?.value ||
+    null
+  );
+}
+
 export async function POST(req: NextRequest) {
   const requestStart = Date.now();
 
@@ -252,6 +264,21 @@ export async function POST(req: NextRequest) {
           error: "Terlalu banyak permintaan cek Gmail. Silakan tunggu 1 menit.",
         },
         { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } }
+      );
+    }
+
+    const token = extractBearerOrCookieToken(req);
+    if (!token) {
+      return NextResponse.json(
+        { success: false, error: "Akses ditolak: Sesi login diperlukan untuk menggunakan Live Checker." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(token);
+    if (authErr || !authData?.user) {
+      return NextResponse.json(
+        { success: false, error: "Akses ditolak: Sesi login tidak valid atau kedaluwarsa." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -314,6 +341,8 @@ export async function POST(req: NextRequest) {
 
     const invalidResults: GmailProbeItem[] = [];
     const validTargets: Array<{ index: number; cleanEmail: string; normalizedEmail: string }> = [];
+    const seenNormalized = new Set<string>();
+    let duplicateCount = 0;
 
     rawEmails.forEach((raw, idx) => {
       const check = validateGmailForProbe(raw);
@@ -327,7 +356,10 @@ export async function POST(req: NextRequest) {
           elapsed_ms: 0,
           engine: "SYNTAX",
         });
+      } else if (seenNormalized.has(check.normalizedEmail)) {
+        duplicateCount += 1;
       } else {
+        seenNormalized.add(check.normalizedEmail);
         validTargets.push({
           index: idx + 1,
           cleanEmail: check.cleanEmail,
@@ -391,6 +423,7 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         engine: usedEngine,
+        duplicate_count: duplicateCount,
         total_elapsed_ms: Date.now() - requestStart,
         summary,
         results: allResults,

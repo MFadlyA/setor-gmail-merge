@@ -1,9 +1,8 @@
 import * as React from "react";
 
-export interface SakugaToggleElement extends HTMLElement {
-  checked: boolean;
-  disabled: boolean;
-  value: string;
+export interface SakugaTabsElement extends HTMLElement {
+  selected: number;
+  readonly value: string;
 }
 
 export interface SakugaButtonElement extends HTMLElement {
@@ -21,14 +20,12 @@ export interface SakugaSliderElement extends HTMLElement {
 declare module "react" {
   namespace JSX {
     interface IntrinsicElements {
-      "sakuga-toggle": React.DetailedHTMLProps<
-        React.HTMLAttributes<SakugaToggleElement> & {
+      "sakuga-tabs": React.DetailedHTMLProps<
+        React.HTMLAttributes<SakugaTabsElement> & {
           label?: string;
-          name?: string;
-          value?: string;
-          disabled?: boolean;
+          selected?: number | string;
         },
-        SakugaToggleElement
+        SakugaTabsElement
       >;
       "sakuga-button": React.DetailedHTMLProps<
         React.HTMLAttributes<SakugaButtonElement> & {

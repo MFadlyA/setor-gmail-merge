@@ -111,7 +111,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
     >
       <head>
-        <script src="/toggle.js" defer></script>
+        <script src="/tabs.js" defer></script>
         <script src="/button.js" defer></script>
         <script src="/slider.js" defer></script>
       </head>

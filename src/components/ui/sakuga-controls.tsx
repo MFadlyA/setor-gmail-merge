@@ -4,85 +4,102 @@ import * as React from "react";
 import type {
   SakugaButtonElement,
   SakugaSliderElement,
-  SakugaToggleElement,
+  SakugaTabsElement,
 } from "@/types/sakuga";
 
-export interface SakugaToggleProps {
+export interface SakugaTabOption {
+  value: string;
   label: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  disabled?: boolean;
-  name?: string;
-  value?: string;
+}
+
+export interface SakugaTabsProps {
+  label: string;
+  options: SakugaTabOption[];
+  value: string;
+  onValueChange: (value: string, index: number) => void;
   className?: string;
   style?: React.CSSProperties;
 }
 
-export function SakugaToggle({
+export function SakugaTabs({
   label,
-  checked,
-  onCheckedChange,
-  disabled = false,
-  name,
+  options,
   value,
+  onValueChange,
   className,
   style,
-}: SakugaToggleProps) {
-  const elRef = React.useRef<SakugaToggleElement | null>(null);
-  const onChangeRef = React.useRef(onCheckedChange);
+}: SakugaTabsProps) {
+  const elRef = React.useRef<SakugaTabsElement | null>(null);
+  const onChangeRef = React.useRef(onValueChange);
 
   React.useEffect(() => {
-    onChangeRef.current = onCheckedChange;
-  }, [onCheckedChange]);
+    onChangeRef.current = onValueChange;
+  }, [onValueChange]);
+
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((opt) => opt.value === value)
+  );
 
   React.useEffect(() => {
     const el = elRef.current;
     if (!el) return;
 
-    const handleChange = () => {
-      onChangeRef.current(Boolean(el.checked));
+    const handleChange = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ index?: number; value?: string; label?: string }>
+      ).detail;
+      const idx =
+        typeof detail?.index === "number" ? detail.index : Number(el.selected || 0);
+      const val =
+        typeof detail?.value === "string"
+          ? detail.value
+          : options[idx]?.value ?? "";
+      onChangeRef.current(val, idx);
     };
 
     el.addEventListener("change", handleChange);
     return () => {
       el.removeEventListener("change", handleChange);
     };
-  }, []);
+  }, [options]);
 
   React.useEffect(() => {
     const el = elRef.current;
     if (!el) return;
 
     const sync = () => {
-      if (Boolean(el.checked) !== Boolean(checked)) {
-        el.checked = Boolean(checked);
-      }
-      if (Boolean(el.disabled) !== Boolean(disabled)) {
-        el.disabled = Boolean(disabled);
+      if (el.selected !== selectedIndex) {
+        el.selected = selectedIndex;
       }
     };
 
     sync();
     let cancelled = false;
-    if (typeof customElements !== "undefined" && !customElements.get("sakuga-toggle")) {
-      customElements.whenDefined("sakuga-toggle").then(() => {
+    if (typeof customElements !== "undefined" && !customElements.get("sakuga-tabs")) {
+      customElements.whenDefined("sakuga-tabs").then(() => {
         if (!cancelled) sync();
       });
     }
     return () => {
       cancelled = true;
     };
-  }, [checked, disabled]);
+  }, [selectedIndex]);
 
   return (
-    <sakuga-toggle
+    <sakuga-tabs
       ref={elRef}
       label={label}
-      name={name}
-      value={value}
+      selected={selectedIndex}
       className={className}
       style={style}
-    />
+    >
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </sakuga-tabs>
   );
 }
 

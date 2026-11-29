@@ -15,6 +15,7 @@ import { StatusBadge } from "@/components/admin/ui/badge";
 import { Button } from "@/components/admin/ui/button";
 import { Modal } from "@/components/admin/ui/modal";
 import { Textarea } from "@/components/admin/ui/input";
+import { CustomSelect } from "@/components/ui/custom-select";
 import {
   DanaLiquidityPanel,
   type DanaLiquidityMetrics,
@@ -269,16 +270,17 @@ export default function TransactionsPage() {
 
           {/* Status filter + Search */}
           <div className="flex items-center gap-2.5 w-full md:w-auto">
-            <select
+            <CustomSelect
+              ariaLabel="Filter Status Transaksi"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-            >
-              <option value="all">Semua Status</option>
-              <option value="pending">Hanya Pending ({pendingCount})</option>
-              <option value="success">Hanya Berhasil</option>
-              <option value="failed">Hanya Gagal/Ditolak</option>
-            </select>
+              onChange={(val) => setStatusFilter(val)}
+              options={[
+                { value: "all", label: "Semua Status" },
+                { value: "pending", label: `Hanya Pending (${pendingCount})` },
+                { value: "success", label: "Hanya Berhasil" },
+                { value: "failed", label: "Hanya Gagal/Ditolak" },
+              ]}
+            />
 
             <div className="relative flex-1 md:w-64">
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-zinc-400" />

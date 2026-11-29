@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import {
   ShieldCheck,
   ClipboardCopy,
-  Trash2,
   Inbox,
   Copy,
   Check,
@@ -18,6 +17,7 @@ import {
   Clock,
   Info,
   History,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import { StatusBadge } from "@/components/ui/status";
 import { EmptyState, PageShell, Reveal } from "@/components/layout/page-shell";
 import { splitLines } from "@/lib/email";
 import { useUserProfile } from "@/context/user-profile-context";
+import { supabase } from "@/lib/supabase";
 import {
   getStoredCheckStatusMap,
   saveStoredCheckStatusMap,
@@ -39,6 +40,18 @@ import { cn } from "@/lib/utils";
 
 const MAX_LINES = 10;
 const CHECKER_HISTORY_KEY = "setorgmail_checker_history_v1";
+
+function normalizeGmailKey(raw: string): string {
+  const clean = raw.split("|")[0].trim().toLowerCase();
+  const atIdx = clean.lastIndexOf("@");
+  if (atIdx === -1) return clean;
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    return `${local.replace(/\./g, "")}@gmail.com`;
+  }
+  return clean;
+}
 
 interface CheckerHistoryEntry {
   id: string;
@@ -98,6 +111,34 @@ export function CheckerView() {
   }, []);
 
   const lineCount = React.useMemo(() => splitLines(input).length, [input]);
+
+  const duplicateInfo = React.useMemo(() => {
+    const raw = splitLines(input).map((l) => l.split("|")[0].trim()).filter(Boolean);
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    const duplicates: string[] = [];
+    for (const item of raw) {
+      const key = normalizeGmailKey(item);
+      if (seen.has(key)) {
+        duplicates.push(item);
+      } else {
+        seen.add(key);
+        unique.push(item);
+      }
+    }
+    return {
+      uniqueLines: unique,
+      duplicateCount: duplicates.length,
+    };
+  }, [input]);
+
+  const handleDeduplicateInput = () => {
+    if (duplicateInfo.duplicateCount === 0) return;
+    setInput(duplicateInfo.uniqueLines.join("\n"));
+    toast.success(`${duplicateInfo.duplicateCount} email duplikat dihapus`, {
+      description: `Tersisa ${duplicateInfo.uniqueLines.length} email unik siap diperiksa.`,
+    });
+  };
 
   const summary = React.useMemo(() => {
     const live: string[] = [];
@@ -162,6 +203,39 @@ export function CheckerView() {
       return;
     }
 
+    // Deduplicate identical emails so we don't probe the same email multiple times
+    const seenKeys = new Set<string>();
+    const uniqueLines: string[] = [];
+    for (const line of rawLines) {
+      const key = normalizeGmailKey(line);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        uniqueLines.push(line);
+      }
+    }
+    const removedDupCount = rawLines.length - uniqueLines.length;
+    if (removedDupCount > 0) {
+      setInput(uniqueLines.join("\n"));
+      toast.warning(`${removedDupCount} email duplikat dihapus otomatis`, {
+        description: "Email yang sama cukup dicek 1 kali agar lebih cepat & akurat.",
+      });
+    }
+
+    // Avoid redundant re-checking of the exact same email batch that is already displayed
+    if (results.length > 0 && hasRun && !isRunning) {
+      const checkedKeys = new Set(results.map((r) => normalizeGmailKey(r.email)));
+      const allAlreadyShown =
+        uniqueLines.length === results.length &&
+        uniqueLines.every((l) => checkedKeys.has(normalizeGmailKey(l)));
+      if (allAlreadyShown) {
+        toast.warning("Email ini baru saja dicek", {
+          description:
+            "Hasil pemeriksaan sudah tampil di bawah. Ubah daftar email atau klik Reset untuk cek ulang.",
+        });
+        return;
+      }
+    }
+
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -180,10 +254,22 @@ export function CheckerView() {
     const t0 = Date.now();
 
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      };
+      if (supabase) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+      }
+
       const res = await fetch("/api/gmail-check", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ emails: rawLines }),
+        headers,
+        body: JSON.stringify({ emails: uniqueLines }),
         signal: controller.signal,
       });
 
@@ -347,11 +433,25 @@ export function CheckerView() {
 
     if (currentLines.length === 0) {
       event.preventDefault();
-      const finalLines = pastedLines.slice(0, MAX_LINES);
+      const seen = new Set<string>();
+      const deduped: string[] = [];
+      for (const line of pastedLines) {
+        const key = normalizeGmailKey(line);
+        if (!seen.has(key)) {
+          seen.add(key);
+          deduped.push(line);
+        }
+      }
+      const dupPasted = pastedLines.length - deduped.length;
+      const finalLines = deduped.slice(0, MAX_LINES);
       setInput(finalLines.join("\n"));
-      if (pastedLines.length > MAX_LINES) {
-        toast.error(`Maksimal ${MAX_LINES} baris email!`, {
-          description: `Hanya ${MAX_LINES} baris pertama yang dimasukkan.`,
+      if (dupPasted > 0) {
+        toast.warning(`${dupPasted} email duplikat otomatis disaring`, {
+          description: `${finalLines.length} email unik dimasukkan ke daftar cek.`,
+        });
+      } else if (deduped.length > MAX_LINES) {
+        toast.error(`Maksimal ${MAX_LINES} email per cek!`, {
+          description: `Hanya ${MAX_LINES} email unik pertama yang dimasukkan.`,
         });
       } else {
         toast.success(`${finalLines.length} email berhasil ditempel!`);
@@ -452,20 +552,6 @@ export function CheckerView() {
                       </div>
                     </div>
                   </div>
-
-                  {/* Action Pills: Clear */}
-                  {input.trim().length > 0 && !isRunning && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleReset}
-                        className="inline-flex items-center gap-1 p-2 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl border border-transparent hover:border-rose-500/20 transition-colors cursor-pointer text-xs"
-                        title="Kosongkan kolom"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {!isCheckerServiceActive && (
@@ -489,7 +575,7 @@ export function CheckerView() {
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono text-[0.68rem] text-sky-300">
                       <Clock className="size-3" />
-                      Estimasi ~1–3 detik / cek · Maks. 10 akun (sama dengan halaman Setor)
+                      Estimasi ~1–3 detik / cek · Maks. 10 akun
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
@@ -542,14 +628,30 @@ export function CheckerView() {
                       `Masukkan 1 alamat @gmail.com per baris · maksimal ${MAX_LINES} email sekali cek.`
                     )}
                   </span>
+
+                  {duplicateInfo.duplicateCount > 0 && (
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-950/35 px-2.5 py-1 text-[0.7rem] text-amber-200">
+                      <AlertTriangle className="size-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                      <span>
+                        {duplicateInfo.duplicateCount} email duplikat terdeteksi
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleDeduplicateInput}
+                        className="rounded-lg bg-amber-500/20 hover:bg-amber-500/35 px-2 py-0.5 font-bold text-amber-200 transition-colors cursor-pointer"
+                      >
+                        Hapus Duplikat
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center pt-2">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center pt-2 pr-2 pb-2">
                   <SakugaButton
                     ref={startButtonRef}
                     disabled={!isCheckerServiceActive || isRunning}
                     onClick={() => void handleStart()}
-                    className="sk-btn-full sm:flex-1"
+                    className="sk-btn-primary-flex sm:flex-1"
                   >
                     {isRunning ? `Memeriksa ${lineCount} Gmail...` : "Mulai Live Checker"}
                   </SakugaButton>
@@ -558,7 +660,7 @@ export function CheckerView() {
                     disabled={isRunning || (!input && !hasRun)}
                     onClick={handleReset}
                     title="Hapus / Bersihkan kolom"
-                    className="sk-btn-full sm:w-auto shrink-0"
+                    className="sk-btn-compact sm:shrink-0"
                   >
                     Reset
                   </SakugaButton>

@@ -24,6 +24,7 @@ import {
   Filter,
 } from "lucide-react";
 import { Button } from "@/components/admin/ui/button";
+import { CustomSelect } from "@/components/ui/custom-select";
 import {
   MaskedPasswordCell,
   logAdminCredentialAction,
@@ -566,42 +567,43 @@ export default function DepositsPage() {
           </div>
 
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-            <select
+            <CustomSelect
+              ariaLabel="Filter Status Setoran"
               value={depositStatusFilter}
-              onChange={(e) => {
-                setDepositStatusFilter(e.target.value);
-                if (e.target.value !== "problematic" && e.target.value !== "all") {
+              onChange={(val) => {
+                setDepositStatusFilter(val);
+                if (val !== "problematic" && val !== "all") {
                   setDepositReasonFilter("all");
                 }
               }}
-              className="bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 w-full sm:w-auto cursor-pointer"
-            >
-              <option value="all">Semua Status ({depositStats.total})</option>
-              <option value="pending">Dicek ({depositStats.pending})</option>
-              <option value="problematic">Butuh Tindakan ({depositStats.problematic || 0})</option>
-              <option value="accepted">Diterima ({depositStats.accepted})</option>
-              <option value="rejected">Ditolak ({depositStats.rejected})</option>
-            </select>
+              options={[
+                { value: "all", label: `Semua Status (${depositStats.total})` },
+                { value: "pending", label: `Dicek (${depositStats.pending})` },
+                { value: "problematic", label: `Butuh Tindakan (${depositStats.problematic || 0})` },
+                { value: "accepted", label: `Diterima (${depositStats.accepted})` },
+                { value: "rejected", label: `Ditolak (${depositStats.rejected})` },
+              ]}
+              className="w-full sm:w-auto"
+              triggerClassName="py-2.5"
+            />
 
-            <div className="relative flex items-center w-full sm:w-auto">
-              <Filter className="w-3.5 h-3.5 text-amber-400 absolute left-3 pointer-events-none" />
-              <select
-                value={depositReasonFilter}
-                onChange={(e) => handleReasonChange(e.target.value)}
-                aria-label="Filter Alasan Butuh Tindakan"
-                className={`border rounded-xl pl-8 pr-3.5 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/50 w-full sm:w-auto cursor-pointer ${
-                  depositReasonFilter !== "all"
-                    ? "bg-amber-950/30 border-amber-500/40 text-amber-200 font-semibold"
-                    : "bg-zinc-900 border-zinc-800 text-zinc-200"
-                }`}
-              >
-                {reasonOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value} className="bg-zinc-900 text-zinc-100">
-                    {opt.value === "all" ? "Alasan Butuh Tindakan: Semua" : `Alasan: ${opt.label}`}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CustomSelect
+              ariaLabel="Filter Alasan Butuh Tindakan"
+              value={depositReasonFilter}
+              onChange={(val) => handleReasonChange(val)}
+              icon={<Filter className="w-3.5 h-3.5 text-amber-400" />}
+              options={reasonOptions.map((opt) => ({
+                value: opt.value,
+                label:
+                  opt.value === "all" ? "Alasan Butuh Tindakan: Semua" : `Alasan: ${opt.label}`,
+              }))}
+              className="w-full sm:w-auto"
+              triggerClassName={
+                depositReasonFilter !== "all"
+                  ? "bg-amber-950/30 border-amber-500/40 text-amber-200 font-semibold py-2.5 focus:ring-amber-500/40"
+                  : "py-2.5"
+              }
+            />
 
             {(depositStatusFilter !== "all" ||
               depositReasonFilter !== "all" ||

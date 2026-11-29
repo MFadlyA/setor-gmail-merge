@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { adminFetch } from "@/lib/api-client";
 import { Button } from "@/components/admin/ui/button";
+import { CustomSelect } from "@/components/ui/custom-select";
 
 interface AuditLogRow {
   id: string;
@@ -156,23 +157,17 @@ export default function AuditLogsPage() {
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Filter className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          <select
-            value={eventFilter}
-            onChange={(e) => {
-              setEventFilter(e.target.value);
-              setPage(1);
-            }}
-            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 w-full sm:w-auto"
-          >
-            {EVENT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <CustomSelect
+          ariaLabel="Filter Event Audit"
+          value={eventFilter}
+          onChange={(val) => {
+            setEventFilter(val);
+            setPage(1);
+          }}
+          icon={<Filter className="w-3.5 h-3.5 text-zinc-400" />}
+          options={EVENT_OPTIONS}
+          className="w-full sm:w-auto"
+        />
 
         <div className="relative flex-1 sm:max-w-sm">
           <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-zinc-400" />

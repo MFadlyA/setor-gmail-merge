@@ -339,14 +339,55 @@
 }
 
 /* Sakuga VFX layout sizing helpers (uses official ::part & --sk-* CSS variables only) */
-sakuga-button.sk-btn-full {
+sakuga-tabs.sk-tabs-full {
+  display: block;
+  width: 100%;
+  padding-right: 6px;
+  padding-bottom: 7px;
+}
+
+sakuga-tabs.sk-tabs-full::part(tabs) {
+  width: 100%;
+}
+
+sakuga-tabs.sk-tabs-full::part(tab) {
+  flex: 1 1 0%;
+  text-align: center;
+}
+
+sakuga-button.sk-btn-primary-flex {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+sakuga-button.sk-btn-primary-flex::part(button) {
+  width: 100%;
+  text-align: center;
+  white-space: nowrap;
+}
+
+sakuga-button.sk-btn-compact {
   display: block;
   width: 100%;
 }
 
-sakuga-button.sk-btn-full::part(button) {
+sakuga-button.sk-btn-compact::part(button) {
   width: 100%;
   text-align: center;
+  padding: 14px 22px;
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  sakuga-button.sk-btn-compact {
+    display: inline-block;
+    width: auto;
+  }
+
+  sakuga-button.sk-btn-compact::part(button) {
+    width: auto;
+  }
 }
 
 sakuga-slider.sk-slider-full {

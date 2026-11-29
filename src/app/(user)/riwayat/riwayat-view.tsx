@@ -31,7 +31,6 @@ import {
 import { cn, formatDateTime, formatIDR } from "@/lib/utils";
 import { useUserProfile } from "@/context/user-profile-context";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SakugaToggle } from "@/components/ui/sakuga-controls";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -309,62 +308,29 @@ export function RiwayatView() {
             />
 
             {/* Filter Rentang Waktu (Hari ini, 7 Hari, 30 Hari, Semua) ditaruh tepat di bawah teks Ringkasan Status dan di atas Card Total Setoran dll */}
-            <div className="mt-3.5 mb-3.5 flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/40 p-2.5 shadow-card md:flex-row md:items-center md:justify-between md:gap-4 md:px-4">
-              <div className="flex items-center justify-center gap-2 sm:justify-start">
-                <CalendarDays className="size-3.5 shrink-0 text-sky-400" aria-hidden="true" />
-                <button
-                  type="button"
-                  onClick={() => setRange("all")}
-                  className={cn(
-                    "text-xs transition-colors cursor-pointer",
-                    range !== "today"
-                      ? "font-bold text-white"
-                      : "font-medium text-zinc-400 hover:text-zinc-200",
-                  )}
-                >
-                  Semua
-                </button>
-                <SakugaToggle
-                  label="Filter setoran Hari ini saja"
-                  checked={range === "today"}
-                  onCheckedChange={(checked) => setRange(checked ? "today" : "all")}
-                  style={{ margin: "18px 14px 10px" }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setRange("today")}
-                  className={cn(
-                    "text-xs transition-colors cursor-pointer",
-                    range === "today"
-                      ? "font-bold text-sky-300"
-                      : "font-medium text-zinc-400 hover:text-zinc-200",
-                  )}
-                >
-                  Hari ini
-                </button>
-              </div>
-
-              <div className="flex flex-1 items-center gap-1.5 md:max-w-md">
-                {timeRanges.map((option) => {
-                  const isActive = range === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => setRange(option.value)}
-                      aria-pressed={isActive}
-                      className={cn(
-                        "flex-1 rounded-xl px-2 py-2 text-[0.75rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
-                        isActive
-                          ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
-                          : "text-zinc-400 hover:bg-white/5 hover:text-white",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="mt-3.5 mb-3.5 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5 shadow-card md:gap-3 md:p-2">
+              <span className="flex shrink-0 items-center gap-1.5 pl-2 pr-1 text-[0.72rem] font-semibold text-zinc-400">
+                <CalendarDays className="size-3.5" aria-hidden="true" />
+              </span>
+              {timeRanges.map((option) => {
+                const isActive = range === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setRange(option.value)}
+                    aria-pressed={isActive}
+                    className={cn(
+                      "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
+                      isActive
+                        ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
+                        : "text-zinc-400 hover:bg-white/5 hover:text-white",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
 
             <StatusSummaryGrid

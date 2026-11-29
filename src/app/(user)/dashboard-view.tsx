@@ -354,18 +354,6 @@ export function DashboardView() {
               isLoading={isStatsLoading}
               onSelect={(id) => router.push(`/riwayat?status=${encodeURIComponent(id)}`)}
             />
-            {!isStatsLoading && userStats.total === 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-[#11131c]/85 px-4 py-2.5 text-xs text-zinc-300">
-                <span>Kamu belum setor dari akun ini.</span>
-                <Link
-                  href="/setor"
-                  className="inline-flex items-center gap-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 px-3 py-1 text-[0.72rem] font-bold text-sky-300 transition-colors"
-                >
-                  <span>Mulai Setor</span>
-                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                </Link>
-              </div>
-            )}
           </Reveal>
 
           {/* Quick menu grid */}
@@ -375,7 +363,7 @@ export function DashboardView() {
               icon={<Sparkles className="size-4 text-sky-400" aria-hidden="true" />}
             />
             <div className="mt-3.5 rounded-3xl border border-white/10 bg-[#11131c]/88 p-3.5 sm:p-5 shadow-2xl backdrop-blur-2xl">
-              <div className="grid grid-cols-3 gap-2 sm:gap-4">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
                 {quickMenuItems.map((item, index) => {
                   const Icon = iconMap[item.iconName];
                   const theme = quickMenuThemes[item.key] || {
@@ -384,25 +372,69 @@ export function DashboardView() {
                     hoverShadow: "group-hover:shadow-sky-500/45",
                   };
 
-                  const badgeText =
-                    item.key === "checker"
-                      ? `${userStats.pending} dicek`
-                      : item.key === "laporan"
-                        ? adminReplyBadgeCount > 0
-                          ? `${adminReplyBadgeCount} balasan`
-                          : tickets.length > 0
-                            ? `${tickets.length} tiket`
-                            : "0 balasan"
-                        : item.key === "setor" && (userStats.bermasalah ?? 0) > 0
-                          ? `${userStats.bermasalah} tindakan`
-                          : null;
+                  const activeDotCount =
+                    item.key === "laporan"
+                      ? adminReplyBadgeCount
+                      : item.key === "setor"
+                        ? userStats.bermasalah ?? 0
+                        : item.key === "checker"
+                          ? userStats.pending
+                          : 0;
 
-                  const badgeTone =
-                    item.key === "laporan" && adminReplyBadgeCount > 0
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/35"
-                      : item.key === "setor" && (userStats.bermasalah ?? 0) > 0
-                        ? "bg-amber-500/20 text-amber-300 border-amber-400/35"
-                        : "bg-white/10 text-zinc-300 border-white/15";
+                  const dotTone =
+                    item.key === "laporan"
+                      ? "bg-emerald-500 text-white"
+                      : item.key === "setor"
+                        ? "bg-amber-500 text-zinc-950"
+                        : "bg-sky-400 text-zinc-950";
+
+                  const caption =
+                    item.key === "checker"
+                      ? {
+                          text: `${userStats.pending} dicek`,
+                          tone:
+                            userStats.pending > 0
+                              ? "border-sky-400/35 bg-sky-500/15 text-sky-300"
+                              : "border-white/10 bg-white/[0.04] text-zinc-400",
+                          dot: userStats.pending > 0 ? "bg-sky-400" : "bg-zinc-500",
+                        }
+                      : item.key === "laporan"
+                        ? {
+                            text:
+                              adminReplyBadgeCount > 0
+                                ? `${adminReplyBadgeCount} balasan`
+                                : tickets.length > 0
+                                  ? `${tickets.length} tiket`
+                                  : "0 balasan",
+                            tone:
+                              adminReplyBadgeCount > 0
+                                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                                : "border-white/10 bg-white/[0.04] text-zinc-400",
+                            dot: adminReplyBadgeCount > 0 ? "bg-emerald-400" : "bg-zinc-500",
+                          }
+                        : item.key === "setor"
+                          ? (userStats.bermasalah ?? 0) > 0
+                            ? {
+                                text: `${userStats.bermasalah} tindakan`,
+                                tone: "border-amber-400/35 bg-amber-500/15 text-amber-300",
+                                dot: "bg-amber-400",
+                              }
+                            : {
+                                text: "Siap setor",
+                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
+                                dot: "bg-emerald-400",
+                              }
+                          : item.action === "rules"
+                            ? {
+                                text: "Panduan",
+                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
+                                dot: "bg-zinc-500",
+                              }
+                            : {
+                                text: "Buka",
+                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
+                                dot: "bg-zinc-500",
+                              };
 
                   const inner = (
                     <>
@@ -420,25 +452,34 @@ export function DashboardView() {
                             aria-hidden="true"
                           />
                         </span>
-                        {badgeText && (
+                        {activeDotCount > 0 && (
                           <span
                             className={cn(
-                              "absolute -top-2 -right-3 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[0.6rem] font-extrabold leading-none backdrop-blur-md shadow-sm",
-                              badgeTone,
+                              "absolute -top-1.5 -right-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[0.62rem] font-black leading-none ring-2 ring-[#11131c] shadow-md tabular-nums",
+                              dotTone,
                             )}
                           >
-                            {badgeText}
+                            {activeDotCount > 99 ? "99+" : activeDotCount}
                           </span>
                         )}
                       </div>
-                      <span className="mt-2.5 text-center text-[0.72rem] leading-tight font-extrabold text-white transition-colors duration-200 group-hover:text-sky-300 sm:text-[0.8rem]">
+                      <span className="mt-2.5 text-center text-[0.74rem] leading-tight font-extrabold text-white transition-colors duration-200 group-hover:text-sky-300 sm:text-[0.82rem]">
                         {item.label}
+                      </span>
+                      <span
+                        className={cn(
+                          "mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.62rem] font-semibold leading-none tabular-nums",
+                          caption.tone,
+                        )}
+                      >
+                        <span className={cn("size-1.5 rounded-full", caption.dot)} aria-hidden="true" />
+                        <span>{caption.text}</span>
                       </span>
                     </>
                   );
                   const style = { animationDelay: `${200 + index * 30}ms` };
                   const shared =
-                    "group flex flex-1 min-w-0 flex-col items-center justify-center rounded-2xl py-2.5 px-1.5 transition-all duration-200 hover:bg-white/[0.05] border border-transparent hover:border-white/10 active:scale-95 animate-fade-up cursor-pointer";
+                    "group flex flex-1 min-w-0 flex-col items-center justify-center rounded-2xl border border-white/[0.06] bg-white/[0.025] py-3.5 px-2 transition-all duration-200 hover:bg-white/[0.06] hover:border-white/15 active:scale-95 animate-fade-up cursor-pointer";
 
                   if (item.action === "rules") {
                     return (
