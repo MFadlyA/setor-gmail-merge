@@ -101,18 +101,6 @@ export async function POST(req: NextRequest) {
         country,
         userAgent,
       });
-    } else {
-      trackAndAlertAdminLoginFailure(clientIp);
-      await logAuditEvent({
-        event: "UNAUTHORIZED_ACCESS_ATTEMPT",
-        severity: "WARNING",
-        actorId: authUser.id,
-        actorEmail: userEmail,
-        ip: clientIp,
-        country,
-        userAgent,
-        details: { note: "Non-admin user called admin-check" },
-      });
     }
 
     const response = NextResponse.json({
