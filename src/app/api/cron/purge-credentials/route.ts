@@ -1,56 +1,16 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { readServerEnv } from "@/lib/supabase/admin";
+import { verifyCronRequest } from "@/lib/security/cron-auth";
 import { runCredentialPurge } from "@/lib/deposits/purge-credentials";
 
 export const dynamic = "force-dynamic";
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
-  } catch {
-    return false;
-  }
-}
-
-function isAuthorizedCronPurge(req: NextRequest): boolean {
-  const cronSecret = readServerEnv("CRON_SECRET") || "";
-  if (!cronSecret) return false;
-
-  const authHeader = req.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const provided = authHeader.slice(7).trim();
-    if (timingSafeEqualStr(provided, cronSecret)) {
-      return true;
-    }
-  }
-
-  const tsHeader = (req.headers.get("x-cron-timestamp") || "").trim();
-  const sigHeader = (req.headers.get("x-cron-signature") || "").trim().toLowerCase();
-  if (!tsHeader || !sigHeader) return false;
-
-  const tsMs = Number(tsHeader);
-  if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 5 * 60_000) {
-    return false;
-  }
-
-  const expectedHex = crypto
-    .createHmac("sha256", cronSecret)
-    .update(`purge-credentials:${tsHeader}`)
-    .digest("hex")
-    .toLowerCase();
-
-  return timingSafeEqualStr(sigHeader, expectedHex);
-}
-
 /**
  * POST /api/cron/purge-credentials
- * Protected by CRON_SECRET (POST-only). Clears expired credentials from `deposit_credentials`
- * per CMS retention policy without deleting `deposits` or `deposit_checks`.
+ * Protected by CRON_SECRET (POST-only + DB anti-replay). Clears expired credentials from
+ * `deposit_credentials` per CMS retention policy without deleting `deposits` or `deposit_checks`.
  */
 export async function POST(req: NextRequest) {
-  if (!isAuthorizedCronPurge(req)) {
+  if (!(await verifyCronRequest(req, "purge-credentials"))) {
     return NextResponse.json(
       { success: false, error: "Unauthorized cron invocation" },
       { status: 401 }
