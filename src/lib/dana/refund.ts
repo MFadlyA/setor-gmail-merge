@@ -1,26 +1,26 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+import { runInBackground, sendAdminMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml, formatRupiah } from "@/lib/telegram-bot/format";
 
 export interface AtomicRefundParams {
   withdrawalId: string;
   userId: string;
   amount: number;
   /**
-   * Whether to record a `type = "refund"` row in `public.transactions`.
-   * Defaults to `true` (used when a pending/queued withdrawal is rejected or fails reconciliation).
-   * Pass `false` only if no withdrawal ledger row was created yet and you still want idempotency via CAS.
+   * Kept for backwards compatibility; all refunds are strictly guarded by the
+   * database-level `refund_withdrawal_atomic` RPC and unique ledger index.
    */
   recordLedgerRow?: boolean;
 }
 
 /**
- * Refunds a user's wallet balance atomically and idempotently:
- * 1. Prefers the database-level `public.refund_withdrawal_atomic` RPC (single PostgreSQL transaction
- *    with partial unique index `idx_transactions_unique_refund_per_wd` + in-place `balance = balance + p_amount`).
- * 2. Falls back to an idempotency check + Compare-And-Swap (`eq("balance", prevBal)`) loop if the SQL
- *    function has not yet been applied in Supabase, preventing double-refunds on rapid double-clicks
- *    or concurrent balance updates.
+ * Refunds a user's wallet balance atomically and idempotently via PostgreSQL RPC
+ * `public.refund_withdrawal_atomic` (single DB transaction with partial unique index
+ * `idx_transactions_unique_refund_per_wd` + in-place `balance = balance + p_amount`).
+ *
+ * Fail-closed: if the atomic RPC fails or is unavailable, this function NEVER falls
+ * back to a non-atomic SELECT-then-credit loop (which could double-credit under
+ * concurrent reject/reconcile calls). Instead it alerts the admin and throws.
  */
 export async function atomicRefundWithdrawal(
   params: AtomicRefundParams
@@ -30,107 +30,43 @@ export async function atomicRefundWithdrawal(
     return { refunded: false, usedRpc: false };
   }
 
-  const recordLedger = params.recordLedgerRow !== false;
-
-  // Path 1: Database-level atomic RPC (when `recordLedger === true`)
-  if (recordLedger) {
-    const { data: rpcResult, error: rpcErr } = await supabaseAdmin.rpc(
-      "refund_withdrawal_atomic",
-      {
-        p_withdrawal_id: params.withdrawalId,
-        p_user_id: params.userId,
-        p_amount: cleanAmount,
-        p_description: "Refund penarikan",
-      }
-    );
-
-    if (!rpcErr && typeof rpcResult === "boolean") {
-      return { refunded: rpcResult, usedRpc: true };
+  const { data: rpcResult, error: rpcErr } = await supabaseAdmin.rpc(
+    "refund_withdrawal_atomic",
+    {
+      p_withdrawal_id: params.withdrawalId,
+      p_user_id: params.userId,
+      p_amount: cleanAmount,
+      p_description: "Refund penarikan",
     }
+  );
+
+  if (!rpcErr && typeof rpcResult === "boolean") {
+    return { refunded: rpcResult, usedRpc: true };
   }
 
-  // Path 2: Fallback Compare-And-Swap (CAS) loop + idempotency guard
-  if (recordLedger) {
-    const { data: existingRefund } = await supabaseAdmin
-      .from("transactions")
-      .select("id")
-      .eq("user_id", params.userId)
-      .eq("type", "refund")
-      .eq("reference_id", params.withdrawalId)
-      .limit(1);
+  const errCode = rpcErr?.code || "UNKNOWN";
+  const errMsg = rpcErr?.message || "Unexpected non-boolean RPC result";
 
-    if (existingRefund && existingRefund.length > 0) {
-      return { refunded: false, usedRpc: false };
-    }
-  }
+  console.error("[DANA_ATOMIC_REFUND_FAILED]", {
+    withdrawalId: params.withdrawalId,
+    userId: params.userId,
+    amount: cleanAmount,
+    code: errCode,
+    message: errMsg,
+  });
 
-  const maxCasAttempts = 6;
-  let casSucceeded = false;
+  runInBackground(() =>
+    sendAdminMessage(
+      `🚨 <b>CRITICAL: Refund Atomik Gagal (Fail-Closed)</b>\n` +
+        `• WD ID: <code>${escapeHtml(params.withdrawalId)}</code>\n` +
+        `• User ID: <code>${escapeHtml(params.userId)}</code>\n` +
+        `• Nominal: <b>${formatRupiah(cleanAmount)}</b>\n` +
+        `• Error: <code>${escapeHtml(errCode)}</code> — ${escapeHtml(errMsg.slice(0, 220))}\n\n` +
+        `Saldo TIDAK dikreditkan ulang demi mencegah double-refund. Periksa status WD &amp; RPC <code>refund_withdrawal_atomic</code>.`
+    )
+  );
 
-  for (let attempt = 1; attempt <= maxCasAttempts; attempt++) {
-    const { data: wallet, error: fetchErr } = await supabaseAdmin
-      .from("wallets")
-      .select("balance, total_withdrawn")
-      .eq("user_id", params.userId)
-      .maybeSingle();
-
-    if (fetchErr || !wallet) {
-      break;
-    }
-
-    const prevBalance = Number(wallet.balance) || 0;
-    const prevWithdrawn = Number(wallet.total_withdrawn) || 0;
-    const nextBalance = prevBalance + cleanAmount;
-    const nextWithdrawn = Math.max(0, prevWithdrawn - cleanAmount);
-
-    const { data: updatedRows, error: updateErr } = await supabaseAdmin
-      .from("wallets")
-      .update({
-        balance: nextBalance,
-        total_withdrawn: nextWithdrawn,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("user_id", params.userId)
-      .eq("balance", prevBalance)
-      .eq("total_withdrawn", prevWithdrawn)
-      .select("balance");
-
-    if (!updateErr && updatedRows && updatedRows.length > 0) {
-      casSucceeded = true;
-      break;
-    }
-
-    if (attempt < maxCasAttempts) {
-      await sleep(40 * attempt + Math.floor(Math.random() * 40));
-    }
-  }
-
-  if (!casSucceeded) {
-    throw new Error("Gagal mengembalikan saldo secara atomik karena konflik pembaruan dompet.");
-  }
-
-  if (recordLedger) {
-    const { error: txInsertErr } = await supabaseAdmin.from("transactions").insert({
-      user_id: params.userId,
-      type: "refund",
-      amount: cleanAmount,
-      title: "Pengembalian Dana Penarikan",
-      description: "Refund penarikan",
-      status: "success",
-      reference_id: params.withdrawalId,
-    });
-
-    if (txInsertErr && /reference_id/i.test(txInsertErr.message || "")) {
-      await supabaseAdmin.from("transactions").insert({
-        user_id: params.userId,
-        type: "refund",
-        amount: cleanAmount,
-        title: "Pengembalian Dana Penarikan",
-        description: "Refund penarikan",
-        status: "success",
-      });
-    }
-  }
-
-  return { refunded: true, usedRpc: false };
+  throw new Error(
+    "Pengembalian saldo gagal diproses secara atomik. Admin telah diberi notifikasi untuk verifikasi manual."
+  );
 }
