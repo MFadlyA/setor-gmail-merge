@@ -88,35 +88,14 @@ function extractToken(req: NextRequest): string | null {
   return null;
 }
 
-// Short-lived (15s) bounded cache keyed by SHA-256 digest of verified JWT (never stores raw token)
-const verifiedAdminCache = new Map<
-  string,
-  { email: string; expiresAt: number }
->();
-
-async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 /**
- * Cryptographically verifies the JWT via Supabase Auth (/auth/v1/user).
+ * Cryptographically verifies the JWT via Supabase Auth (/auth/v1/user) on every request (no cache).
  * NEVER trusts unverified base64 JWT payloads or user-writable user_metadata.role.
  */
 async function verifyTokenWithSupabase(
   token: string
 ): Promise<{ valid: boolean; email?: string; expired?: boolean }> {
   try {
-    const tokenDigest = await sha256Hex(token);
-    const now = Date.now();
-    const cached = verifiedAdminCache.get(tokenDigest);
-    if (cached && cached.expiresAt > now) {
-      return { valid: true, email: cached.email };
-    }
-
     const { supabaseUrl, anonKey, apiKey } = getSupabaseAdminConfig();
     const key = anonKey || apiKey;
     if (!key || key === "placeholder-key") {
@@ -133,7 +112,6 @@ async function verifyTokenWithSupabase(
     });
 
     if (!res.ok) {
-      verifiedAdminCache.delete(tokenDigest);
       return { valid: false, expired: res.status === 401 };
     }
 
@@ -143,11 +121,12 @@ async function verifyTokenWithSupabase(
       return { valid: false };
     }
 
-    if (verifiedAdminCache.size >= 200) {
-      const firstKey = verifiedAdminCache.keys().next().value;
-      if (firstKey) verifiedAdminCache.delete(firstKey);
+    if (
+      userJson?.banned_until &&
+      new Date(userJson.banned_until).getTime() > Date.now()
+    ) {
+      return { valid: false };
     }
-    verifiedAdminCache.set(tokenDigest, { email, expiresAt: now + 15_000 });
 
     return { valid: true, email };
   } catch {
