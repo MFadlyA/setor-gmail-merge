@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
-import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
@@ -87,7 +87,7 @@ async function processTelegramAuth(
     return NextResponse.json({ success: false, error: message }, { status });
   };
 
-  const rate = checkRateLimit(req, RATE_LIMITS.AUTH, "telegram_login");
+  const rate = await checkRateLimitPersistent(req, RATE_LIMITS.AUTH, "telegram_login");
   if (!rate.success) {
     return fail("Terlalu banyak percobaan login. Silakan tunggu sebentar.", 429);
   }

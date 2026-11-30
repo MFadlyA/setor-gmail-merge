@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/security/audit-logger";
-import { checkRateLimitByKey } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limiter";
 import {
   sanitizeInputText,
   validateEWalletNumber,
@@ -137,11 +137,12 @@ export async function executeUserWithdrawal(
     };
   }
 
-  // Per-userId rate limit (shared across Web & Telegram Bot callers)
-  const userRate = checkRateLimitByKey(`user_withdrawal:${userId}`, {
-    maxRequests: 5,
-    windowMs: 60_000,
-  });
+  // Per-userId persistent rate limit (shared across Web & Telegram Bot callers and Worker isolates)
+  const userRate = await checkRateLimitPersistent(
+    userId,
+    { maxRequests: 5, windowMs: 60_000 },
+    "user_withdrawal_uid"
+  );
   if (!userRate.success) {
     return {
       status: 429,

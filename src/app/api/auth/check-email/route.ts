@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { verifyTurnstileToken } from "@/lib/security/turnstile";
 
@@ -16,7 +16,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rate = checkRateLimit(req, { maxRequests: 8, windowMs: 60_000 }, "check_email");
+    const rate = await checkRateLimitPersistent(
+      req,
+      { maxRequests: 8, windowMs: 60_000 },
+      "check_email"
+    );
     if (!rate.success) {
       return NextResponse.json(
         { success: false, error: "Terlalu banyak percobaan. Silakan tunggu 1 menit." },

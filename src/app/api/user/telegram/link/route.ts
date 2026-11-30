@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { validateCsrf } from "@/lib/security/csrf";
-import { checkRateLimit, checkRateLimitByKey, getClientIp } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent, getClientIp } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
 import { sanitizeErrorMessage } from "@/lib/security";
@@ -99,7 +99,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rl = checkRateLimit(req, { maxRequests: 10, windowMs: 10 * 60_000 }, "tg_link");
+  const rl = await checkRateLimitPersistent(
+    req,
+    { maxRequests: 10, windowMs: 10 * 60_000 },
+    "tg_link_ip"
+  );
   if (!rl.success) {
     return NextResponse.json(
       { success: false, error: "Terlalu banyak percobaan. Silakan coba beberapa saat lagi." },
@@ -110,10 +114,11 @@ export async function POST(req: NextRequest) {
   const auth = await authenticateUser(req);
   if (!auth.user) return auth.response!;
 
-  const userRl = checkRateLimitByKey(`tg_link_user:${auth.user.id}`, {
-    maxRequests: 6,
-    windowMs: 10 * 60_000,
-  });
+  const userRl = await checkRateLimitPersistent(
+    auth.user.id,
+    { maxRequests: 6, windowMs: 10 * 60_000 },
+    "tg_link_uid"
+  );
   if (!userRl.success) {
     return NextResponse.json(
       { success: false, error: "Terlalu banyak percobaan kode untuk akun ini. Tunggu beberapa menit." },

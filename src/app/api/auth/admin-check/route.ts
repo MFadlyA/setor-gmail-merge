@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyIsAdmin } from "@/lib/auth-helpers";
-import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { trackAndAlertAdminLoginFailure } from "@/lib/telegram-bot/anomalies";
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 1. Rate Limiting Protection (anti-brute force / credential stuffing)
-  const rateLimit = checkRateLimit(req, RATE_LIMITS.AUTH, "auth_check");
+  const rateLimit = await checkRateLimitPersistent(req, RATE_LIMITS.AUTH, "auth_check");
   if (!rateLimit.success) {
     await logAuditEvent({
       event: "RATE_LIMIT_EXCEEDED",

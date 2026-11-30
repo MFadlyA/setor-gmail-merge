@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyCronRequest } from "@/lib/security/cron-auth";
+import { pruneExpiredRateLimits } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { reportServerError5xx } from "@/lib/security/error-reporter";
 import { runDanaReconciliation } from "@/lib/dana/reconcile";
@@ -97,11 +98,14 @@ async function handleCron(req: NextRequest) {
       );
     }
 
+    const prunedRateLimitsCount = await pruneExpiredRateLimits();
+
     response = NextResponse.json(
       {
         ...summary,
         prunedWebhookLogsCount,
         prunedActivityLogsCount,
+        prunedRateLimitsCount,
       },
       { status: 200 }
     );

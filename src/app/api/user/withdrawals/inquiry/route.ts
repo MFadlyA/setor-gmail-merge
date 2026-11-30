@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import {
-  checkRateLimit as checkIpRateLimit,
-  checkRateLimitByKey,
-} from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import {
   validateEWalletNumber,
@@ -58,7 +55,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ipRate = checkIpRateLimit(
+  const ipRate = await checkRateLimitPersistent(
     req,
     { maxRequests: 15, windowMs: 60_000 },
     "user_dana_inquiry_ip"
@@ -95,10 +92,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userRate = checkRateLimitByKey(`user_dana_inquiry:${user.id}`, {
-      maxRequests: 8,
-      windowMs: 60_000,
-    });
+    const userRate = await checkRateLimitPersistent(
+      user.id,
+      { maxRequests: 8, windowMs: 60_000 },
+      "user_dana_inquiry_uid"
+    );
     if (!userRate.success) {
       return NextResponse.json(
         { success: false, error: "Terlalu banyak pengecekan nomor DANA untuk akun ini. Tunggu sebentar." },

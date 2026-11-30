@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { checkRateLimit as checkIpRateLimit, getClientIp } from "@/lib/security/rate-limiter";
+import { checkRateLimitPersistent, getClientIp } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { sanitizeErrorMessage } from "@/lib/security";
 import { executeUserWithdrawal } from "@/lib/dana/execute-withdrawal";
@@ -33,7 +33,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ipRate = checkIpRateLimit(req, { maxRequests: 8, windowMs: 60_000 }, "user_withdrawal_ip");
+  const ipRate = await checkRateLimitPersistent(
+    req,
+    { maxRequests: 8, windowMs: 60_000 },
+    "user_withdrawal_ip"
+  );
   if (!ipRate.success) {
     return NextResponse.json(
       { success: false, error: "Terlalu banyak percobaan penarikan. Silakan tunggu sebentar." },
