@@ -126,8 +126,8 @@ export async function GET(req: NextRequest) {
         batch_id: d.batch_id,
         gmail: d.gmail || "-",
         normalized_gmail: d.normalized_gmail || d.gmail || "-",
-        password: resolvedPassword,
-        totp_secret: resolvedTotpSecret,
+        has_password: Boolean(resolvedPassword && resolvedPassword !== "-"),
+        has_totp_secret: Boolean(resolvedTotpSecret && resolvedTotpSecret !== "-"),
         contact_info: resolvedContact,
         category_id: d.category_id || "good",
         category_label: cat.label,
@@ -188,18 +188,19 @@ export async function GET(req: NextRequest) {
           it.user_email.toLowerCase().includes(search) ||
           it.user_dana.toLowerCase().includes(search) ||
           it.contact_info.toLowerCase().includes(search) ||
-          it.password.toLowerCase().includes(search) ||
-          it.totp_secret.toLowerCase().includes(search) ||
           it.category_label.toLowerCase().includes(search)
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      deposits: items,
-      stats,
-      categories: categories || [],
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        deposits: items,
+        stats,
+        categories: categories || [],
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err: any) {
     console.error("Deposits GET API error:", err);
     return NextResponse.json(

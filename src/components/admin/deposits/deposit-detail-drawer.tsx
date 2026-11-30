@@ -24,6 +24,7 @@ import { AdminLiveOtpCell } from "@/components/admin/ui/live-otp-cell";
 import {
   logAdminCredentialAction,
   maskContactValue,
+  revealDepositCredential,
 } from "@/components/admin/ui/masked-secret-cell";
 import { adminFetch } from "@/lib/api-client";
 import {
@@ -38,7 +39,9 @@ export interface NormalizedAdminDeposit {
   id: string;
   gmail: string;
   password?: string | null;
+  has_password?: boolean;
   totp_secret?: string | null;
+  has_totp_secret?: boolean;
   contact_info?: string | null;
   status: string;
   category_id?: string | null;
@@ -125,6 +128,9 @@ export function DepositDetailDrawer({
   const [showPassword, setShowPassword] = React.useState(false);
   const [showSecret, setShowSecret] = React.useState(false);
   const [showOtp, setShowOtp] = React.useState(false);
+  const [revealedPassword, setRevealedPassword] = React.useState<string | null>(null);
+  const [revealedSecret, setRevealedSecret] = React.useState<string | null>(null);
+  const [loadingField, setLoadingField] = React.useState<"password" | "totp_secret" | null>(null);
   const [showContact, setShowContact] = React.useState(true);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
@@ -159,6 +165,13 @@ export function DepositDetailDrawer({
     setShowPassword(false);
     setShowSecret(false);
     setShowOtp(false);
+    setRevealedPassword(
+      deposit.password && deposit.password !== "-" ? deposit.password : null
+    );
+    setRevealedSecret(
+      deposit.totp_secret && deposit.totp_secret !== "-" ? deposit.totp_secret : null
+    );
+    setLoadingField(null);
     setShowContact(true);
     setAdminNote(deposit.note && deposit.note !== "-" ? deposit.note : "");
     logAdminCredentialAction("REVEAL_CONTACT", deposit.id, deposit.gmail);
@@ -189,10 +202,36 @@ export function DepositDetailDrawer({
     deposit.categoryLabel ||
     deposit.category_label ||
     (deposit.category_id === "bebas" ? "Gmail Bebas" : "Gmail Fresh");
-  const password = deposit.password && deposit.password !== "-" ? deposit.password : null;
-  const totpSecret = deposit.totp_secret && deposit.totp_secret !== "-" ? deposit.totp_secret : null;
+  const hasPassword = Boolean(
+    deposit.has_password || (deposit.password && deposit.password !== "-") || revealedPassword
+  );
+  const hasTotpSecret = Boolean(
+    deposit.has_totp_secret ||
+      (deposit.totp_secret && deposit.totp_secret !== "-") ||
+      revealedSecret
+  );
+  const password = revealedPassword;
+  const totpSecret = revealedSecret;
   const contactInfo = deposit.contact_info && deposit.contact_info !== "-" ? deposit.contact_info : null;
   const contactHref = buildContactHref(contactInfo);
+
+  const ensureCredential = async (
+    field: "password" | "totp_secret"
+  ): Promise<string | null> => {
+    if (field === "password" && revealedPassword) return revealedPassword;
+    if (field === "totp_secret" && revealedSecret) return revealedSecret;
+    setLoadingField(field);
+    try {
+      const val = await revealDepositCredential(deposit.id, field);
+      if (field === "password") setRevealedPassword(val);
+      else setRevealedSecret(val);
+      return val;
+    } catch {
+      return null;
+    } finally {
+      setLoadingField(null);
+    }
+  };
 
   const copyWithFeedback = (val: string, key: string, auditAction?: Parameters<typeof logAdminCredentialAction>[0]) => {
     if (!navigator?.clipboard || !val) return;
@@ -277,33 +316,39 @@ export function DepositDetailDrawer({
               {/* Password */}
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <span className="text-zinc-400">Password Gmail:</span>
-                {password ? (
+                {hasPassword ? (
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`font-mono text-xs font-bold ${
-                        showPassword ? "text-sky-300 select-all" : "text-zinc-500 tracking-widest"
+                        showPassword && password ? "text-sky-300 select-all" : "text-zinc-500 tracking-widest"
                       }`}
                     >
-                      {showPassword ? password : "••••••••••"}
+                      {showPassword && password ? password : "••••••••••"}
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        const next = !showPassword;
-                        setShowPassword(next);
-                        if (next) {
-                          logAdminCredentialAction("REVEAL_PASSWORD", deposit.id, deposit.gmail);
+                      disabled={loadingField === "password"}
+                      onClick={async () => {
+                        if (showPassword) {
+                          setShowPassword(false);
+                          return;
                         }
+                        const val = await ensureCredential("password");
+                        if (val) setShowPassword(true);
                       }}
-                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
+                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer disabled:opacity-50"
                       title={showPassword ? "Sembunyikan Password" : "Lihat Password"}
                     >
                       {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>
                     <button
                       type="button"
-                      onClick={() => copyWithFeedback(password, "password", "COPY_PASSWORD")}
-                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
+                      disabled={loadingField === "password"}
+                      onClick={async () => {
+                        const val = await ensureCredential("password");
+                        if (val) copyWithFeedback(val, "password");
+                      }}
+                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer disabled:opacity-50"
                       title="Salin Password"
                     >
                       {copiedKey === "password" ? (
@@ -321,33 +366,39 @@ export function DepositDetailDrawer({
               {/* Secret 2FA */}
               <div className="flex items-center justify-between gap-2 pt-2.5">
                 <span className="text-zinc-400">Secret 2FA Google:</span>
-                {totpSecret ? (
+                {hasTotpSecret ? (
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`font-mono text-xs font-bold ${
-                        showSecret ? "text-indigo-300 select-all" : "text-zinc-500 tracking-widest"
+                        showSecret && totpSecret ? "text-indigo-300 select-all" : "text-zinc-500 tracking-widest"
                       }`}
                     >
-                      {showSecret ? totpSecret : "••••••••••••"}
+                      {showSecret && totpSecret ? totpSecret : "••••••••••••"}
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        const next = !showSecret;
-                        setShowSecret(next);
-                        if (next) {
-                          logAdminCredentialAction("REVEAL_SECRET", deposit.id, deposit.gmail);
+                      disabled={loadingField === "totp_secret"}
+                      onClick={async () => {
+                        if (showSecret) {
+                          setShowSecret(false);
+                          return;
                         }
+                        const val = await ensureCredential("totp_secret");
+                        if (val) setShowSecret(true);
                       }}
-                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
+                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer disabled:opacity-50"
                       title={showSecret ? "Sembunyikan Secret" : "Lihat Secret"}
                     >
                       {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>
                     <button
                       type="button"
-                      onClick={() => copyWithFeedback(totpSecret, "secret", "COPY_SECRET")}
-                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
+                      disabled={loadingField === "totp_secret"}
+                      onClick={async () => {
+                        const val = await ensureCredential("totp_secret");
+                        if (val) copyWithFeedback(val, "secret");
+                      }}
+                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer disabled:opacity-50"
                       title="Salin Secret 2FA"
                     >
                       {copiedKey === "secret" ? (
@@ -365,8 +416,8 @@ export function DepositDetailDrawer({
               {/* OTP Live */}
               <div className="flex items-center justify-between gap-2 pt-2.5">
                 <span className="text-zinc-400">OTP 2FA Saat Ini:</span>
-                {totpSecret ? (
-                  showOtp ? (
+                {hasTotpSecret ? (
+                  showOtp && totpSecret ? (
                     <AdminLiveOtpCell
                       secret={totpSecret}
                       onCopy={() =>
@@ -376,11 +427,12 @@ export function DepositDetailDrawer({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowOtp(true);
-                        logAdminCredentialAction("REVEAL_OTP", deposit.id, deposit.gmail);
+                      disabled={loadingField === "totp_secret"}
+                      onClick={async () => {
+                        const val = await ensureCredential("totp_secret");
+                        if (val) setShowOtp(true);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/40 hover:bg-amber-950/70 px-2.5 py-1 text-[11px] font-bold text-amber-300 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/40 hover:bg-amber-950/70 px-2.5 py-1 text-[11px] font-bold text-amber-300 cursor-pointer disabled:opacity-50"
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>Tampilkan OTP Live</span>

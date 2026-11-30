@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Eye, EyeOff } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Loader2 } from "lucide-react";
 import { adminFetch } from "@/lib/api-client";
 
 export type AdminCredentialAuditAction =
@@ -32,6 +32,30 @@ export function logAdminCredentialAction(
 }
 
 /**
+ * Fetches a single deposit credential (`password` or `totp_secret`) on-demand from
+ * `POST /api/admin/deposits/[id]/reveal`, which logs `ADMIN_CREDENTIAL_ACCESS` server-side.
+ */
+export async function revealDepositCredential(
+  depositId: string,
+  field: "password" | "totp_secret"
+): Promise<string | null> {
+  if (!depositId) return null;
+  const res = await adminFetch(
+    `/api/admin/deposits/${encodeURIComponent(depositId)}/reveal`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ field }),
+    }
+  );
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.error || "Gagal memuat kredensial");
+  }
+  return typeof json.value === "string" && json.value.trim() ? json.value.trim() : null;
+}
+
+/**
  * Masks Telegram usernames / WhatsApp phone numbers so full contact info is never
  * exposed directly in admin list rows (e.g. `0838••••7041` or `@wi••••re`).
  */
@@ -53,39 +77,67 @@ export function maskContactValue(value?: string | null): string {
 
 /**
  * Masked Password cell for admin tables.
- * Never renders the plaintext password into the DOM until the admin clicks Reveal.
+ * Never receives or renders plaintext password until admin clicks Reveal or Copy.
  */
 export function MaskedPasswordCell({
   password,
+  hasPassword,
   depositId,
-  gmail,
   toneClass = "text-emerald-300",
 }: {
   password?: string | null;
+  hasPassword?: boolean;
   depositId: string;
   gmail?: string;
   toneClass?: string;
 }) {
   const [revealed, setRevealed] = React.useState(false);
+  const [resolvedPassword, setResolvedPassword] = React.useState<string | null>(
+    password && password !== "-" ? password : null
+  );
+  const [loading, setLoading] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
 
-  const hasPassword = Boolean(password && password !== "-");
-  if (!hasPassword || !password) {
+  React.useEffect(() => {
+    setRevealed(false);
+    setResolvedPassword(password && password !== "-" ? password : null);
+  }, [depositId, password]);
+
+  const available = Boolean(hasPassword || (password && password !== "-"));
+  if (!available) {
     return <span className="text-zinc-500">-</span>;
   }
 
-  const handleToggle = () => {
-    const next = !revealed;
-    setRevealed(next);
-    if (next) {
-      logAdminCredentialAction("REVEAL_PASSWORD", depositId, gmail);
+  const ensurePassword = async (): Promise<string | null> => {
+    if (resolvedPassword) return resolvedPassword;
+    setLoading(true);
+    try {
+      const val = await revealDepositCredential(depositId, "password");
+      if (val) setResolvedPassword(val);
+      return val;
+    } catch {
+      return null;
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleCopy = () => {
+  const handleToggle = async () => {
+    if (revealed) {
+      setRevealed(false);
+      return;
+    }
+    const val = await ensurePassword();
+    if (val) {
+      setRevealed(true);
+    }
+  };
+
+  const handleCopy = async () => {
     if (!navigator?.clipboard) return;
-    navigator.clipboard.writeText(password);
-    logAdminCredentialAction("COPY_PASSWORD", depositId, gmail);
+    const val = await ensurePassword();
+    if (!val) return;
+    navigator.clipboard.writeText(val);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -94,24 +146,34 @@ export function MaskedPasswordCell({
     <div className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5">
       <span
         className={`font-mono text-xs font-medium ${
-          revealed ? `${toneClass} select-all` : "text-zinc-400 tracking-widest select-none"
+          revealed && resolvedPassword
+            ? `${toneClass} select-all`
+            : "text-zinc-400 tracking-widest select-none"
         }`}
       >
-        {revealed ? password : "••••••••"}
+        {revealed && resolvedPassword ? resolvedPassword : "••••••••"}
       </span>
       <button
         type="button"
-        onClick={handleToggle}
-        className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+        disabled={loading}
+        onClick={() => void handleToggle()}
+        className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
         title={revealed ? "Sembunyikan Password" : "Lihat Password"}
         aria-label={revealed ? "Sembunyikan Password" : "Lihat Password"}
       >
-        {revealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+        {loading ? (
+          <Loader2 className="w-3 h-3 animate-spin" />
+        ) : revealed ? (
+          <EyeOff className="w-3 h-3" />
+        ) : (
+          <Eye className="w-3 h-3" />
+        )}
       </button>
       <button
         type="button"
-        onClick={handleCopy}
-        className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+        disabled={loading}
+        onClick={() => void handleCopy()}
+        className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
         title="Salin Password"
         aria-label="Salin Password"
       >

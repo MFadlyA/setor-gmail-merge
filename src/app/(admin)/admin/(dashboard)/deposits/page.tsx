@@ -840,7 +840,7 @@ export default function DepositsPage() {
                             <div className="inline-flex items-center gap-1.5">
                               <KeyRound className="w-3 h-3 text-sky-400 shrink-0" />
                               <MaskedPasswordCell
-                                password={dep.password}
+                                hasPassword={Boolean(dep.has_password)}
                                 depositId={dep.id}
                                 gmail={dep.gmail}
                                 toneClass="text-sky-300"
@@ -848,7 +848,7 @@ export default function DepositsPage() {
                             </div>
                           </td>
                           <td className="py-3 px-4 font-mono whitespace-nowrap">
-                            {dep.totp_secret && dep.totp_secret !== "-" ? (
+                            {dep.has_totp_secret ? (
                               <span className="inline-flex items-center rounded-lg border border-indigo-500/25 bg-zinc-950/90 px-2.5 py-1 text-xs text-indigo-300 tracking-widest">
                                 ••••••••
                               </span>
@@ -857,7 +857,7 @@ export default function DepositsPage() {
                             )}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
-                            {dep.totp_secret && dep.totp_secret !== "-" ? (
+                            {dep.has_totp_secret ? (
                               <span className="inline-flex items-center rounded-lg border border-amber-500/30 bg-amber-950/30 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
                                 Buka Drawer
                               </span>

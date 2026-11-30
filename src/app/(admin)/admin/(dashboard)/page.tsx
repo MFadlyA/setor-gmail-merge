@@ -514,8 +514,6 @@ export default function DashboardOverviewPage() {
       list = list.filter(
         (d: any) =>
           (d.gmail || "").toLowerCase().includes(q) ||
-          (d.password || "").toLowerCase().includes(q) ||
-          (d.totp_secret || "").toLowerCase().includes(q) ||
           (d.contact_info || "").toLowerCase().includes(q) ||
           (d.userName || "").toLowerCase().includes(q) ||
           (d.userEmail || "").toLowerCase().includes(q)
@@ -1709,8 +1707,8 @@ export default function DashboardOverviewPage() {
                           const isDicek = isPendingDepositStatus(d.status);
                           const isMasalah = isIssueDepositStatus(d.status);
                           const statusMeta = getDepositReasonMeta(d.status);
-                          const emailPass = d.password || "-";
-                          const totpSecret = d.totp_secret || "-";
+                          const hasPassword = Boolean(d.has_password);
+                          const hasTotpSecret = Boolean(d.has_totp_secret);
                           const contactInfo = d.contact_info || "-";
                           const isSelectedRow = selectedDeposit?.id === d.id;
                           const isCheckedRow = selectedDepositIds.has(String(d.id));
@@ -1772,13 +1770,13 @@ export default function DashboardOverviewPage() {
                                 <>
                                   <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                                     <MaskedPasswordCell
-                                      password={emailPass}
+                                      hasPassword={hasPassword}
                                       depositId={d.id}
                                       gmail={d.gmail}
                                     />
                                   </td>
                                   <td className="py-2.5 px-3 whitespace-nowrap">
-                                    {totpSecret !== "-" ? (
+                                    {hasTotpSecret ? (
                                       <span className="inline-flex items-center font-mono text-indigo-300/90 text-[11px] bg-zinc-900/80 border border-indigo-500/25 px-2 py-0.5 rounded-md tracking-widest">
                                         ••••••••
                                       </span>
@@ -1787,7 +1785,7 @@ export default function DashboardOverviewPage() {
                                     )}
                                   </td>
                                   <td className="py-2.5 px-3 whitespace-nowrap">
-                                    {totpSecret !== "-" ? (
+                                    {hasTotpSecret ? (
                                       <span className="inline-flex items-center rounded-md border border-amber-500/30 bg-amber-950/30 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                                         Buka Drawer
                                       </span>
