@@ -3,7 +3,8 @@ import { createClient } from "@supabase/supabase-js";
 import { getSupabaseAdminConfig, supabaseAdmin } from "@/lib/supabase/admin";
 import { sanitizeInputText } from "@/lib/security";
 
-const MAX_TELEGRAM_AUTH_AGE_SECONDS = 86_400; // 24 hours
+const MAX_TELEGRAM_WIDGET_AUTH_AGE_SECONDS = 300; // 5 minutes for Login Widget
+const MAX_TELEGRAM_WEBAPP_AUTH_AGE_SECONDS = 3_600; // 1 hour for Mini App initData
 
 export interface VerifiedTelegramIdentity {
   id: string;
@@ -55,8 +56,8 @@ export function verifyTelegramLoginWidget(
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (authDate > nowSec + 300 || nowSec - authDate > MAX_TELEGRAM_AUTH_AGE_SECONDS) {
-    return { valid: false, error: "Sesi otentikasi Telegram telah kedaluwarsa (>24 jam)." };
+  if (authDate > nowSec + 300 || nowSec - authDate > MAX_TELEGRAM_WIDGET_AUTH_AGE_SECONDS) {
+    return { valid: false, error: "Sesi otentikasi Telegram telah kedaluwarsa (>5 menit)." };
   }
 
   const checkLines = Object.keys(stringFields)
@@ -124,7 +125,7 @@ export function verifyTelegramWebAppInitData(
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (authDate > nowSec + 300 || nowSec - authDate > MAX_TELEGRAM_AUTH_AGE_SECONDS) {
+  if (authDate > nowSec + 300 || nowSec - authDate > MAX_TELEGRAM_WEBAPP_AUTH_AGE_SECONDS) {
     return { valid: false, error: "Sesi Mini App telah kedaluwarsa. Tutup lalu buka kembali Mini App." };
   }
 
