@@ -189,6 +189,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       setIsAdmin(false);
       if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("setorgmail_totp_accounts_v2");
+        } catch {}
         window.location.href = "/login";
       }
     } catch (err) {

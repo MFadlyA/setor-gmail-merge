@@ -326,6 +326,7 @@ export function ProfilView() {
                     localStorage.removeItem("setorgmail_cached_withdrawals_v1");
                     localStorage.removeItem("setorgmail_cached_transactions_v1");
                     localStorage.removeItem("setorgmail_cached_tickets_v1");
+                    localStorage.removeItem("setorgmail_totp_accounts_v2");
                     localStorage.removeItem("user_profile_avatar");
                   } catch {}
                   toast.success("Berhasil keluar akun", {
