@@ -8,7 +8,8 @@ import { isDanaConfigured } from "@/lib/dana/client";
 import {
   checkMdaBalance,
   disburseToDana,
-  generatePartnerReferenceNo,
+  generateDeterministicWithdrawalRefNo,
+  parseWithdrawalAttemptNumber,
   queryTopUpStatus,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
@@ -46,6 +47,36 @@ async function safeUpdateWdRow(
   }
 
   return { updated: Boolean(data && data.length > 0), error };
+}
+
+async function claimAdminDisbursementLock(params: {
+  id: string;
+  prevWdStatus: string;
+  expectedPrevPartnerRef: string | null;
+  partnerRefNo: string;
+  nowIso: string;
+}): Promise<{ claimed: boolean; error?: any }> {
+  let q = supabaseAdmin
+    .from("withdrawals")
+    .update({
+      dana_partner_reference_no: params.partnerRefNo,
+      dana_response_code: "ADMIN_DISBURSING",
+      updated_at: params.nowIso,
+    })
+    .eq("id", params.id)
+    .eq("status", params.prevWdStatus)
+    .or(
+      "dana_response_code.is.null,and(dana_response_code.neq.ADMIN_DISBURSING,dana_response_code.neq.DISBURSING)"
+    );
+
+  if (params.expectedPrevPartnerRef === null) {
+    q = q.is("dana_partner_reference_no", null);
+  } else {
+    q = q.eq("dana_partner_reference_no", params.expectedPrevPartnerRef);
+  }
+
+  const { data, error } = await q.select("id");
+  return { claimed: Boolean(!error && data && data.length > 0), error };
 }
 
 async function refundUserWithdrawalBalance(wd: { id: string; user_id: string; amount: number }) {
@@ -382,22 +413,25 @@ export async function PATCH(req: NextRequest) {
           );
         }
 
-        // Claim atomic concurrency lock by transitioning status temporarily or guarding partnerRefNo
-        const partnerRefNo = generatePartnerReferenceNo("WD", id);
-        const { updated: claimed, error: claimErr } = await safeUpdateWdRow(
-          id,
-          {
-            dana_partner_reference_no: partnerRefNo,
-            dana_response_code: "ADMIN_DISBURSING",
-            updated_at: nowIso,
-          },
-          prevWdStatus
+        // Claim atomic concurrency lock with strict partnerRef + non-disbursing guard
+        const priorAttempt = parseWithdrawalAttemptNumber(
+          existingPartnerRef,
+          typeof wd.dana_response_message === "string" ? wd.dana_response_message : null
         );
+        const currentAttempt = priorAttempt + 1;
+        const partnerRefNo = generateDeterministicWithdrawalRefNo(id, currentAttempt);
+        const { claimed, error: claimErr } = await claimAdminDisbursementLock({
+          id,
+          prevWdStatus,
+          expectedPrevPartnerRef: existingPartnerRef,
+          partnerRefNo,
+          nowIso,
+        });
 
         if (claimErr) throw claimErr;
         if (!claimed) {
           return NextResponse.json(
-            { success: false, error: "Status penarikan sudah diproses oleh permintaan lain." },
+            { success: false, error: "Status penarikan sedang atau sudah diproses oleh permintaan lain." },
             { status: 409 }
           );
         }
@@ -492,7 +526,7 @@ export async function PATCH(req: NextRequest) {
           await safeUpdateWdRow(id, {
             dana_partner_reference_no: null,
             dana_response_code: disburseRes.responseCode,
-            dana_response_message: disburseRes.responseMessage,
+            dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
             updated_at: doneIso,
           });
 

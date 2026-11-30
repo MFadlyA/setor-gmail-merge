@@ -13,7 +13,7 @@ import {
   AUTO_DISBURSE_MAX_AMOUNT,
   checkMdaBalance,
   disburseToDana,
-  generatePartnerReferenceNo,
+  generateDeterministicWithdrawalRefNo,
   inquireDanaAccount,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
@@ -498,7 +498,7 @@ export async function executeUserWithdrawal(
     };
   }
 
-  const partnerRefNo = generatePartnerReferenceNo("WD", wdId);
+  const partnerRefNo = generateDeterministicWithdrawalRefNo(wdId, 1);
   await safeUpdateWithdrawal(wdId, {
     dana_partner_reference_no: partnerRefNo,
     dana_response_code: "DISBURSING",
@@ -588,7 +588,7 @@ export async function executeUserWithdrawal(
     await safeUpdateWithdrawal(wdId, {
       dana_partner_reference_no: null,
       dana_response_code: disburseRes.responseCode,
-      dana_response_message: "Menunggu pengisian saldo MDA / persetujuan Admin",
+      dana_response_message: "Menunggu pengisian saldo MDA / persetujuan Admin [attempt:1]",
       updated_at: finishIso,
     });
 

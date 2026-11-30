@@ -4,7 +4,8 @@ import { isDanaConfigured } from "@/lib/dana/client";
 import {
   checkMdaBalance,
   disburseToDana,
-  generatePartnerReferenceNo,
+  generateDeterministicWithdrawalRefNo,
+  parseWithdrawalAttemptNumber,
   queryTopUpStatus,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
@@ -506,21 +507,39 @@ export async function adminBotProcessWithdrawal(params: {
       };
     }
 
-    const partnerRefNo = generatePartnerReferenceNo("WD", withdrawalId);
-    const { updated: claimed, error: claimErr } = await safeUpdateWdRow(
-      withdrawalId,
-      {
+    const priorAttempt = parseWithdrawalAttemptNumber(
+      existingPartnerRef,
+      typeof wd.dana_response_message === "string" ? wd.dana_response_message : null
+    );
+    const currentAttempt = priorAttempt + 1;
+    const partnerRefNo = generateDeterministicWithdrawalRefNo(withdrawalId, currentAttempt);
+
+    let claimQ = supabaseAdmin
+      .from("withdrawals")
+      .update({
         dana_partner_reference_no: partnerRefNo,
         dana_response_code: "ADMIN_DISBURSING",
         updated_at: nowIso,
-      },
-      prevWdStatus
-    );
+      })
+      .eq("id", withdrawalId)
+      .eq("status", prevWdStatus)
+      .or(
+        "dana_response_code.is.null,and(dana_response_code.neq.ADMIN_DISBURSING,dana_response_code.neq.DISBURSING)"
+      );
+
+    if (existingPartnerRef === null) {
+      claimQ = claimQ.is("dana_partner_reference_no", null);
+    } else {
+      claimQ = claimQ.eq("dana_partner_reference_no", existingPartnerRef);
+    }
+
+    const { data: claimedRows, error: claimErr } = await claimQ.select("id");
+    const claimed = Boolean(!claimErr && claimedRows && claimedRows.length > 0);
 
     if (claimErr || !claimed) {
       return {
         ok: false,
-        html: `⚠️ Status penarikan sudah diproses oleh permintaan lain.`,
+        html: `⚠️ Status penarikan sedang atau sudah diproses oleh permintaan lain.`,
       };
     }
 
@@ -596,7 +615,7 @@ export async function adminBotProcessWithdrawal(params: {
       await safeUpdateWdRow(withdrawalId, {
         dana_partner_reference_no: null,
         dana_response_code: disburseRes.responseCode,
-        dana_response_message: disburseRes.responseMessage,
+        dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
         updated_at: doneIso,
       });
 

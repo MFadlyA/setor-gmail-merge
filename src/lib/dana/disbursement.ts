@@ -88,6 +88,48 @@ export function generatePartnerReferenceNo(
 }
 
 /**
+ * Extracts the prior disbursement attempt number from a withdrawal's tracking columns.
+ * Returns 0 when no disbursement attempt has been made yet.
+ */
+export function parseWithdrawalAttemptNumber(
+  partnerRef?: string | null,
+  responseMessage?: string | null
+): number {
+  if (typeof partnerRef === "string" && partnerRef.trim()) {
+    const match = partnerRef.trim().match(/-A(\d+)$/i);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+    }
+    return 1;
+  }
+  if (typeof responseMessage === "string") {
+    const mdaMatch = responseMessage.match(/\[attempt:(\d+)\]/i);
+    if (mdaMatch) {
+      const parsed = Number.parseInt(mdaMatch[1], 10);
+      if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Generates a deterministic `partnerReferenceNo` (<= 64 chars) per withdrawal ID + attempt number.
+ * Ensures legitimate retries after confirmed failure increment explicitly while preventing
+ * concurrent callers from minting divergent DANA idempotency keys.
+ */
+export function generateDeterministicWithdrawalRefNo(
+  withdrawalId: string,
+  attempt = 1
+): string {
+  const cleanId = String(withdrawalId || "")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 32);
+  const safeAttempt = Math.max(1, Math.floor(Number(attempt) || 1));
+  return `WD-${cleanId}-A${safeAttempt}`.slice(0, 64);
+}
+
+/**
  * Extracts structured `{ responseCode, responseMessage, httpStatus, isTimeoutOrNetwork }`
  * from any error thrown by `dana-node`.
  */
