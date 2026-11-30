@@ -15,6 +15,14 @@ export async function POST(req: NextRequest) {
       .eq("telegram_chat_id", identity.id).maybeSingle();
     if (error) throw error;
     if (!profile) return NextResponse.json({ error: "Hubungkan akun lewat /start untuk melihat ringkasan." }, { status: 403 });
+    const { data: authLookup, error: authLookupErr } = await supabaseAdmin.auth.admin.getUserById(profile.id);
+    if (
+      authLookupErr ||
+      !authLookup?.user ||
+      (authLookup.user.banned_until && new Date(authLookup.user.banned_until).getTime() > Date.now())
+    ) {
+      return NextResponse.json({ error: "Akun Anda sedang diblokir oleh Administrator." }, { status: 403 });
+    }
     const [wallet, deposits] = await Promise.all([
       supabaseAdmin.from("wallets").select("balance").eq("user_id", profile.id).maybeSingle(),
       fetchAllRows((from, to) => supabaseAdmin.from("deposits").select("status, check_status").eq("user_id", profile.id)

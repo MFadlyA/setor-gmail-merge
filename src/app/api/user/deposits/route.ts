@@ -59,6 +59,13 @@ export async function POST(req: NextRequest) {
     }
 
     const user = authData.user;
+    if (user.banned_until && new Date(user.banned_until).getTime() > Date.now()) {
+      return NextResponse.json(
+        { success: false, insertedCount: 0, error: "Akun Anda sedang diblokir oleh Administrator." },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => null);
 
     const res = await processUserDepositSubmission({
@@ -147,6 +154,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     const user = authData.user;
+    if (user.banned_until && new Date(user.banned_until).getTime() > Date.now()) {
+      return NextResponse.json(
+        { success: false, error: "Akun Anda sedang diblokir oleh Administrator." },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => null);
     const rawContact = typeof body?.contact_info === "string" ? body.contact_info.trim() : "";
     const cleanContact = sanitizeInputText(rawContact, 100);

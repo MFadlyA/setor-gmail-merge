@@ -283,6 +283,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (
+      authData.user.banned_until &&
+      new Date(authData.user.banned_until).getTime() > Date.now()
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Akun Anda sedang diblokir oleh Administrator." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     // Enforce CMS feature flags (is_maintenance_mode & is_checker_active)
     try {
       const { data: cfgRow } = await supabaseAdmin

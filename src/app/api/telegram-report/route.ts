@@ -106,6 +106,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (
+    authData.user.banned_until &&
+    new Date(authData.user.banned_until).getTime() > Date.now()
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Akun Anda sedang diblokir oleh Administrator." },
+      { status: 403 }
+    );
+  }
+
   // 4. Read secrets strictly from server environment (NEVER hardcoded)
   const botToken = readServerEnv("TELEGRAM_BOT_TOKEN");
   const chatId = readServerEnv("TELEGRAM_CHAT_ID");
