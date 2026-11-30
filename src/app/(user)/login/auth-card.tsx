@@ -294,31 +294,22 @@ export function AuthCard({
     setIsLoading(true);
     setErrors({});
     try {
-      // Validasi apakah email terdaftar di database
-      try {
-        const checkRes = await fetch("/api/auth/check-email", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Requested-With": "XMLHttpRequest",
-          },
-          body: JSON.stringify({ email: cleanEmail, token: turnstileToken }),
+      // Verifikasi Turnstile & rate limit di server (respons generik anti-enumerasi)
+      const checkRes = await fetch("/api/auth/check-email", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({ email: cleanEmail, token: turnstileToken }),
+      });
+      if (!checkRes.ok) {
+        const checkData = await checkRes.json().catch(() => ({}));
+        toast.error("Verifikasi Gagal", {
+          description: checkData?.error || "Silakan coba lagi beberapa saat lagi.",
         });
-        if (checkRes.ok) {
-          const checkData = await checkRes.json();
-          if (checkData.exists === false) {
-            setErrors({
-              forgotEmail: "Email tidak terdaftar di database. Silakan periksa kembali atau buat akun baru.",
-            });
-            toast.error("Email Tidak Terdaftar", {
-              description: "Email ini belum terdaftar di Setor Gmail. Silakan daftar akun baru.",
-            });
-            setIsLoading(false);
-            return;
-          }
-        }
-      } catch {
-        // Fallback jika terjadi gangguan jaringan cek email
+        setIsLoading(false);
+        return;
       }
 
       if (supabase) {
