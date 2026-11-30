@@ -10,15 +10,12 @@ export const dynamic = "force-dynamic";
 
 // Retensi 90 hari sesuai spek Log Aktivitas User (ubah di satu tempat ini saja)
 const USER_ACTIVITY_RETENTION_DAYS = 90;
+const CRON_REPLAY_WINDOW_MS = 5 * 60_000;
+const usedCronSignatures = new Map<string, number>();
 
 function resolveCronSigningKey(): string {
-  return (
-    readServerEnv("CRON_SECRET") ||
-    readServerEnv("DANA_CLIENT_SECRET") ||
-    readServerEnv("CLIENT_SECRET") ||
-    readServerEnv("SUPABASE_SERVICE_ROLE_KEY") ||
-    ""
-  );
+  // Strictly require dedicated CRON_SECRET — never reuse DANA or Supabase service role keys
+  return readServerEnv("CRON_SECRET") || "";
 }
 
 function timingSafeHexEqual(a: string, b: string): boolean {
@@ -30,11 +27,55 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   }
 }
 
-function isAuthorizedCronRequest(req: NextRequest): boolean {
+async function claimCronSignatureOnce(sigKey: string): Promise<boolean> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAtIso = new Date(nowMs + CRON_REPLAY_WINDOW_MS + 60_000).toISOString();
+
+  if (usedCronSignatures.size > 500) {
+    for (const [k, exp] of usedCronSignatures.entries()) {
+      if (exp <= nowMs) usedCronSignatures.delete(k);
+    }
+  }
+  const existing = usedCronSignatures.get(sigKey);
+  if (existing && existing > nowMs) return false;
+
+  const dbKey = `cron_sig:${sigKey.slice(0, 48)}`;
+  try {
+    await supabaseAdmin
+      .from("telegram_bot_sessions")
+      .delete()
+      .like("chat_id", "cron_sig:%")
+      .lt("expires_at", nowIso);
+
+    const { error } = await supabaseAdmin.from("telegram_bot_sessions").insert({
+      chat_id: dbKey,
+      state: { mode: "cron_replay" },
+      expires_at: expiresAtIso,
+      updated_at: nowIso,
+    });
+
+    if (error && error.code === "23505") {
+      usedCronSignatures.set(sigKey, nowMs + CRON_REPLAY_WINDOW_MS);
+      return false;
+    }
+  } catch {
+    // Fallback to in-memory replay map
+  }
+
+  usedCronSignatures.set(sigKey, nowMs + CRON_REPLAY_WINDOW_MS);
+  return true;
+}
+
+async function isAuthorizedCronRequest(req: NextRequest): Promise<boolean> {
+  const explicitCronSecret = resolveCronSigningKey();
+  if (!explicitCronSecret) {
+    return false;
+  }
+
   // Option A: Explicit CRON_SECRET Bearer token
-  const explicitCronSecret = readServerEnv("CRON_SECRET");
   const authHeader = req.headers.get("authorization") || "";
-  if (explicitCronSecret && authHeader.startsWith("Bearer ")) {
+  if (authHeader.startsWith("Bearer ")) {
     const provided = authHeader.slice(7).trim();
     if (
       provided.length === explicitCronSecret.length &&
@@ -44,31 +85,34 @@ function isAuthorizedCronRequest(req: NextRequest): boolean {
     }
   }
 
-  // Option B: Internal Cloudflare Worker `scheduled()` HMAC-SHA256 signature
-  const signingKey = resolveCronSigningKey();
+  // Option B: Internal Cloudflare Worker `scheduled()` HMAC-SHA256 signature (one-time per timestamp+sig)
   const tsHeader = (req.headers.get("x-cron-timestamp") || "").trim();
   const sigHeader = (req.headers.get("x-cron-signature") || "").trim().toLowerCase();
 
-  if (!signingKey || !tsHeader || !sigHeader) {
+  if (!tsHeader || !sigHeader) {
     return false;
   }
 
   const tsMs = Number(tsHeader);
-  if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 5 * 60_000) {
+  if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > CRON_REPLAY_WINDOW_MS) {
     return false;
   }
 
   const expectedHex = crypto
-    .createHmac("sha256", signingKey)
+    .createHmac("sha256", explicitCronSecret)
     .update(`dana-reconcile:${tsHeader}`)
     .digest("hex")
     .toLowerCase();
 
-  return timingSafeHexEqual(sigHeader, expectedHex);
+  if (!timingSafeHexEqual(sigHeader, expectedHex)) {
+    return false;
+  }
+
+  return claimCronSignatureOnce(`${tsHeader}:${sigHeader}`);
 }
 
 async function handleCron(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
+  if (!(await isAuthorizedCronRequest(req))) {
     return NextResponse.json(
       { success: false, error: "Unauthorized cron invocation" },
       { status: 401 }
@@ -177,9 +221,5 @@ async function handleCron(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  return handleCron(req);
-}
-
-export async function GET(req: NextRequest) {
   return handleCron(req);
 }

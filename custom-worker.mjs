@@ -84,15 +84,10 @@ const workerEntrypoint = {
    * with `dana_partner_reference_no IS NOT NULL`) without waiting for Admin manual action.
    */
   async scheduled(controller, env, ctx) {
-    const signingKey =
-      env?.CRON_SECRET ||
-      env?.DANA_CLIENT_SECRET ||
-      env?.CLIENT_SECRET ||
-      env?.SUPABASE_SERVICE_ROLE_KEY ||
-      "";
+    const signingKey = env?.CRON_SECRET || "";
 
     if (!signingKey) {
-      console.warn("[DANA_CRON] Skipping scheduled reconcile: no signing secret available in env.");
+      console.warn("[DANA_CRON] Skipping scheduled reconcile: CRON_SECRET is not configured in env.");
       return;
     }
 
