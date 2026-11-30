@@ -4,6 +4,9 @@ import { queryTopUpStatus } from "./disbursement";
 import { atomicRefundWithdrawal } from "./refund";
 import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
 
+const IN_FLIGHT_DISBURSE_SKIP_MS = 120_000; // 2 minutes guard for active DISBURSING / ADMIN_DISBURSING
+const RECONCILE_CLAIM_LEASE_MS = 60_000; // 1 minute lease for concurrent reconcile workers
+
 export interface ReconcileSummaryResult {
   success: boolean;
   schemaMigrated: boolean;
@@ -112,18 +115,39 @@ export async function runDanaReconciliation(options?: {
     throw fetchErr;
   }
 
-  const rows = (candidates || []).filter(
-    (r: Record<string, unknown>) =>
-      ["processing", "pending"].includes(String(r.status || "").toLowerCase()) &&
-      typeof r.dana_partner_reference_no === "string" &&
-      r.dana_partner_reference_no.trim().length > 0 &&
-      // Skip rows still in the middle of an active HTTP disbursement (< 20s old with DISBURSING marker)
-      !(
-        (r.dana_response_code === "DISBURSING" || r.dana_response_code === "ADMIN_DISBURSING") &&
-        typeof r.updated_at === "string" &&
-        Date.now() - new Date(r.updated_at).getTime() < 20_000
-      )
-  );
+  const nowMs = Date.now();
+  const rows = (candidates || []).filter((r: Record<string, unknown>) => {
+    if (
+      !["processing", "pending"].includes(String(r.status || "").toLowerCase()) ||
+      typeof r.dana_partner_reference_no !== "string" ||
+      r.dana_partner_reference_no.trim().length === 0
+    ) {
+      return false;
+    }
+
+    const respCode = String(r.dana_response_code || "");
+    const updatedMs = typeof r.updated_at === "string" ? new Date(r.updated_at).getTime() : 0;
+
+    // Skip rows still in the middle of an active HTTP disbursement (< 120s old with DISBURSING marker)
+    if (
+      (respCode === "DISBURSING" || respCode === "ADMIN_DISBURSING") &&
+      Number.isFinite(updatedMs) &&
+      nowMs - updatedMs < IN_FLIGHT_DISBURSE_SKIP_MS
+    ) {
+      return false;
+    }
+
+    // Skip rows already claimed by another concurrent reconcile worker (< 60s old)
+    if (
+      respCode === "RECONCILING" &&
+      Number.isFinite(updatedMs) &&
+      nowMs - updatedMs < RECONCILE_CLAIM_LEASE_MS
+    ) {
+      return false;
+    }
+
+    return true;
+  });
 
   if (rows.length === 0) {
     return {
@@ -149,7 +173,51 @@ export async function runDanaReconciliation(options?: {
     const prevRefNo = typeof wd.dana_reference_no === "string" ? wd.dana_reference_no : undefined;
     const prevStatus = String(wd.status);
 
-    const statusRes = await queryTopUpStatus(partnerRef, prevRefNo);
+    // Atomically claim row lease so cron + manual admin reconcile cannot process the same WD concurrently
+    const claimNowMs = Date.now();
+    const claimIso = new Date(claimNowMs).toISOString();
+    const staleDisburseCutoffIso = new Date(claimNowMs - IN_FLIGHT_DISBURSE_SKIP_MS).toISOString();
+    const staleReconcileCutoffIso = new Date(claimNowMs - RECONCILE_CLAIM_LEASE_MS).toISOString();
+
+    const { data: claimedRows, error: claimErr } = await supabaseAdmin
+      .from("withdrawals")
+      .update({
+        dana_response_code: "RECONCILING",
+        updated_at: claimIso,
+      })
+      .eq("id", wdId)
+      .eq("status", prevStatus)
+      .eq("dana_partner_reference_no", partnerRef)
+      .or(
+        `dana_response_code.is.null,` +
+          `and(dana_response_code.neq.DISBURSING,dana_response_code.neq.ADMIN_DISBURSING,dana_response_code.neq.RECONCILING),` +
+          `and(dana_response_code.in.(DISBURSING,ADMIN_DISBURSING),updated_at.lt.${staleDisburseCutoffIso}),` +
+          `and(dana_response_code.eq.RECONCILING,updated_at.lt.${staleReconcileCutoffIso})`
+      )
+      .select("id");
+
+    if (claimErr || !claimedRows || claimedRows.length === 0) {
+      continue;
+    }
+
+    let statusRes;
+    try {
+      statusRes = await queryTopUpStatus(partnerRef, prevRefNo);
+    } catch (queryErr) {
+      await supabaseAdmin
+        .from("withdrawals")
+        .update({
+          dana_response_code: "RECONCILE_QUERY_ERROR",
+          dana_response_message:
+            queryErr instanceof Error ? queryErr.message.slice(0, 200) : "Query status error",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", wdId)
+        .eq("status", prevStatus)
+        .eq("dana_response_code", "RECONCILING");
+      stillPendingCount++;
+      continue;
+    }
     const nowIso = new Date().toISOString();
 
     if (statusRes.mappedOutcome === "SUCCESS") {
@@ -167,6 +235,7 @@ export async function runDanaReconciliation(options?: {
         })
         .eq("id", wdId)
         .eq("status", prevStatus)
+        .eq("dana_response_code", "RECONCILING")
         .select("id");
 
       if (updated && updated.length > 0) {
@@ -202,6 +271,7 @@ export async function runDanaReconciliation(options?: {
         })
         .eq("id", wdId)
         .eq("status", prevStatus)
+        .eq("dana_response_code", "RECONCILING")
         .select("id");
 
       if (updated && updated.length > 0) {
@@ -243,7 +313,9 @@ export async function runDanaReconciliation(options?: {
           dana_checked_at: nowIso,
           updated_at: nowIso,
         })
-        .eq("id", wdId);
+        .eq("id", wdId)
+        .eq("status", prevStatus)
+        .eq("dana_response_code", "RECONCILING");
       stillPendingCount++;
     }
 
@@ -259,7 +331,7 @@ export async function runDanaReconciliation(options?: {
   return {
     success: true,
     schemaMigrated: true,
-    checkedCount: rows.length,
+    checkedCount: results.length,
     settledSuccessCount,
     refundedCount,
     stillPendingCount,

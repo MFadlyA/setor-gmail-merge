@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
+import { checkRateLimit, checkRateLimitByKey } from "@/lib/security/rate-limiter";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { getDanaConfig } from "@/lib/dana/client";
@@ -127,6 +128,27 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await requireAdminAuth(req);
   if (!auth.authorized) return auth.response!;
+
+  const ipRate = checkRateLimit(req, { maxRequests: 6, windowMs: 60_000 }, "admin_dana_reconcile_ip");
+  if (!ipRate.success) {
+    return NextResponse.json(
+      { success: false, error: "Terlalu banyak permintaan rekonsiliasi. Tunggu sebentar." },
+      { status: 429, headers: { "Retry-After": String(ipRate.retryAfterSeconds) } }
+    );
+  }
+
+  if (auth.user?.id) {
+    const adminRate = checkRateLimitByKey(`admin_dana_reconcile:${auth.user.id}`, {
+      maxRequests: 4,
+      windowMs: 60_000,
+    });
+    if (!adminRate.success) {
+      return NextResponse.json(
+        { success: false, error: "Batas frekuensi rekonsiliasi manual tercapai. Tunggu 1 menit." },
+        { status: 429, headers: { "Retry-After": String(adminRate.retryAfterSeconds) } }
+      );
+    }
+  }
 
   try {
     const body = await req.json().catch(() => ({}));
