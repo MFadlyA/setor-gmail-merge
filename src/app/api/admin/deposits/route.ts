@@ -5,6 +5,9 @@ import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
+import { applyWalletDeltaAtomic } from "@/lib/wallet/atomic";
+import { runInBackground, sendAdminMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml, formatRupiah } from "@/lib/telegram-bot/format";
 import {
   isAcceptedDepositStatus,
   isRejectedDepositStatus,
@@ -319,21 +322,32 @@ async function updateSingleDepositStatus(params: {
   if (canonicalStatus === "accepted" && !wasAlreadyAccepted) {
     const rewardAmount = Number(deposit.amount) || 1500;
 
-    const { data: wallet } = await supabaseAdmin
-      .from("wallets")
-      .select("balance, total_earned")
-      .eq("user_id", deposit.user_id)
-      .maybeSingle();
+    const creditRes = await applyWalletDeltaAtomic({
+      userId: String(deposit.user_id),
+      balanceDelta: rewardAmount,
+      earnedDelta: rewardAmount,
+    });
 
-    if (wallet) {
-      await supabaseAdmin
-        .from("wallets")
-        .update({
-          balance: Number(wallet.balance) + rewardAmount,
-          total_earned: Number(wallet.total_earned) + rewardAmount,
-          updated_at: nowStr,
-        })
-        .eq("user_id", deposit.user_id);
+    if (!creditRes.ok) {
+      console.error("[ADMIN_DEPOSIT_CREDIT_FAILED]", {
+        depositId: id,
+        userId: deposit.user_id,
+        rewardAmount,
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Kredit Saldo Setoran Gagal (Konflik Atomik)</b>\n` +
+            `• Deposit ID: <code>${escapeHtml(id)}</code>\n` +
+            `• User ID: <code>${escapeHtml(String(deposit.user_id || ""))}</code>\n` +
+            `• Nominal: <b>${formatRupiah(rewardAmount)}</b>\n` +
+            `Setoran sudah berstatus accepted tetapi dompet gagal dikreditkan — cek manual.`
+        )
+      );
+      return {
+        ok: false,
+        status: 500,
+        error: "Setoran diterima tetapi kredit saldo dompet gagal karena konflik bersamaan. Admin telah diberi notifikasi.",
+      };
     }
 
     await supabaseAdmin.from("transactions").insert({

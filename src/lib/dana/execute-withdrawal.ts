@@ -17,6 +17,9 @@ import {
   inquireDanaAccount,
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
+import { applyWalletDeltaAtomic } from "@/lib/wallet/atomic";
+import { runInBackground, sendAdminMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml, formatRupiah } from "@/lib/telegram-bot/format";
 import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
 import { notifyAdminWithdrawalIssue } from "@/lib/telegram-bot/admin";
 import { notifyHighValueNewDanaAnomaly } from "@/lib/telegram-bot/anomalies";
@@ -417,14 +420,27 @@ export async function executeUserWithdrawal(
   }
 
   if (withdrawalErr || !withdrawalData) {
-    await supabaseAdmin
-      .from("wallets")
-      .update({
-        balance: currentBalance,
-        total_withdrawn: currentWithdrawn,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("user_id", userId);
+    const rollbackRes = await applyWalletDeltaAtomic({
+      userId,
+      balanceDelta: requestedAmount,
+      withdrawnDelta: -requestedAmount,
+    });
+
+    if (!rollbackRes.ok) {
+      console.error("[WITHDRAWAL_ROLLBACK_FAILED]", {
+        userId,
+        requestedAmount,
+        insertError: withdrawalErr?.message || "unknown",
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Rollback Saldo Gagal Usai Insert WD Gagal</b>\n` +
+            `• User ID: <code>${escapeHtml(userId)}</code>\n` +
+            `• Nominal terpotong: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `Perlu verifikasi &amp; pengembalian saldo manual.`
+        )
+      );
+    }
 
     return {
       status: 500,

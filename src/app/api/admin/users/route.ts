@@ -3,6 +3,7 @@ import { supabaseAdmin, fetchAllRows, listAllAuthUsers } from "@/lib/supabase/ad
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString, sanitizeNumber } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { setWalletBalanceAtomicCas } from "@/lib/wallet/atomic";
 import {
   isAcceptedDepositStatus,
   isRejectedDepositStatus,
@@ -225,15 +226,23 @@ export async function PATCH(req: NextRequest) {
       const oldBalance = Number(existingWallet?.balance || 0);
 
       if (existingWallet) {
-        const { error: updateErr } = await supabaseAdmin
-          .from("wallets")
-          .update({
-            balance: targetBalance,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("user_id", userId);
+        const casRes = await setWalletBalanceAtomicCas({
+          userId,
+          expectedBalance: oldBalance,
+          targetBalance,
+        });
 
-        if (updateErr) throw updateErr;
+        if (casRes.error) throw casRes.error;
+        if (casRes.conflict || !casRes.updated) {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Saldo pengguna baru saja berubah oleh transaksi lain (penarikan/setoran). Muat ulang halaman lalu coba lagi.",
+            },
+            { status: 409 }
+          );
+        }
       } else {
         const { error: insertErr } = await supabaseAdmin.from("wallets").insert({
           user_id: userId,
@@ -242,6 +251,15 @@ export async function PATCH(req: NextRequest) {
           total_withdrawn: 0,
           minimum_withdrawal: 5000,
         });
+        if (insertErr?.code === "23505") {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Dompet pengguna baru saja dibuat oleh transaksi lain. Muat ulang lalu coba lagi.",
+            },
+            { status: 409 }
+          );
+        }
         if (insertErr) throw insertErr;
       }
 
