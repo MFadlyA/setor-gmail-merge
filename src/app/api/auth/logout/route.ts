@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateCsrf } from "@/lib/security/csrf";
-import { supabaseAdmin } from "@/lib/supabase/admin";
+import { getSupabaseAdminConfig, supabaseAdmin } from "@/lib/supabase/admin";
 import { getClientIp } from "@/lib/security/rate-limiter";
 import { logUserActivity } from "@/lib/security/activity-logger";
+import {
+  ACCESS_TOKEN_COOKIE,
+  LEGACY_AUTH_COOKIE,
+  clearSessionCookies,
+  isSecureRequest,
+} from "@/lib/security/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +18,8 @@ function extractOptionalToken(req: NextRequest): string | null {
     return authHeader.slice(7).trim();
   }
   return (
-    req.cookies.get("sb-access-token")?.value ||
-    req.cookies.get("sb-auth-token")?.value ||
+    req.cookies.get(ACCESS_TOKEN_COOKIE)?.value ||
+    req.cookies.get(LEGACY_AUTH_COOKIE)?.value ||
     null
   );
 }
@@ -37,6 +43,19 @@ export async function POST(req: NextRequest) {
         actorId = data.user.id;
         actorEmail = data.user.email || null;
       }
+      // Best-effort server-side session revocation in Supabase Auth
+      const { supabaseUrl, anonKey, apiKey } = getSupabaseAdminConfig();
+      const key = anonKey || apiKey;
+      if (key && key !== "placeholder-key") {
+        await fetch(`${supabaseUrl}/auth/v1/logout?scope=local`, {
+          method: "POST",
+          headers: {
+            apikey: key,
+            Authorization: `Bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {});
+      }
     }
   } catch {
     // non-blocking
@@ -53,24 +72,12 @@ export async function POST(req: NextRequest) {
     userAgent: req.headers.get("user-agent") || null,
   });
 
-  const isHttps = req.nextUrl.protocol === "https:";
-  const res = NextResponse.json({ success: true });
-
-  res.cookies.set("sb-access-token", "", {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
-
-  res.cookies.set("sb-auth-token", "", {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  const isHttps = isSecureRequest(req.nextUrl.protocol);
+  const res = NextResponse.json(
+    { success: true },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
+  clearSessionCookies(res, isHttps);
 
   return res;
 }

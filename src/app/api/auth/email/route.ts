@@ -6,6 +6,7 @@ import { validateCsrf } from "@/lib/security/csrf";
 import { verifyTurnstileToken } from "@/lib/security/turnstile";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { logUserActivity } from "@/lib/security/activity-logger";
+import { isSecureRequest, setSessionCookies } from "@/lib/security/session-cookies";
 
 const reject = (error: string, status: number) => NextResponse.json({ error }, { status });
 
@@ -56,8 +57,33 @@ export async function POST(req: NextRequest) {
         details: { provider: "email", action },
       });
     }
-    return NextResponse.json({ session: session && { access_token: session.access_token, refresh_token: session.refresh_token } },
-      { headers: { "Cache-Control": "private, no-store" } });
+    const res = NextResponse.json(
+      {
+        authenticated: Boolean(session),
+        user: data.user
+          ? {
+              id: data.user.id,
+              email: data.user.email || null,
+            }
+          : null,
+        accessToken: session ? session.access_token : null,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+
+    if (session) {
+      setSessionCookies(
+        res,
+        {
+          accessToken: session.access_token,
+          refreshToken: session.refresh_token,
+          expiresIn: session.expires_in,
+        },
+        isSecureRequest(req.nextUrl.protocol)
+      );
+    }
+
+    return res;
   } catch {
     return reject("Layanan autentikasi tidak dapat dihubungi. Coba lagi.", 503);
   }

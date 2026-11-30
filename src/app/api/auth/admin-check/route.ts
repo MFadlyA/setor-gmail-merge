@@ -5,6 +5,14 @@ import { checkRateLimitPersistent, getClientIp, RATE_LIMITS } from "@/lib/securi
 import { validateCsrf } from "@/lib/security/csrf";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { trackAndAlertAdminLoginFailure } from "@/lib/telegram-bot/anomalies";
+import {
+  ACCESS_TOKEN_COOKIE,
+  LEGACY_AUTH_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  isSecureRequest,
+  refreshSupabaseSession,
+  setSessionCookies,
+} from "@/lib/security/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +51,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 2. Extract JWT Token from Authorization header or cookie
+    // 2. Extract JWT Token from Authorization header or HttpOnly cookie
     let token: string | null = null;
     const authHeader = req.headers.get("authorization");
 
@@ -53,12 +61,38 @@ export async function POST(req: NextRequest) {
 
     if (!token) {
       token =
-        req.cookies.get("sb-access-token")?.value ||
-        req.cookies.get("sb-auth-token")?.value ||
+        req.cookies.get(ACCESS_TOKEN_COOKIE)?.value ||
+        req.cookies.get(LEGACY_AUTH_COOKIE)?.value ||
         null;
     }
 
-    // STRICT: Reject any unauthenticated request immediately (No body spoofing)
+    let refreshedTokens: { accessToken: string; refreshToken: string; expiresIn?: number } | null = null;
+    let authUser: { id: string; email?: string | null } | null = null;
+
+    if (token) {
+      const { data, error } = await supabaseAdmin.auth.getUser(token);
+      if (!error && data?.user) {
+        authUser = data.user;
+      }
+    }
+
+    // Fallback: transparently refresh expired access token via HttpOnly refresh cookie
+    if (!authUser) {
+      const refreshToken = req.cookies.get(REFRESH_TOKEN_COOKIE)?.value || null;
+      if (refreshToken) {
+        const refreshed = await refreshSupabaseSession(refreshToken);
+        if (refreshed.ok && refreshed.accessToken && refreshed.refreshToken && refreshed.user) {
+          token = refreshed.accessToken;
+          authUser = refreshed.user;
+          refreshedTokens = {
+            accessToken: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken,
+            expiresIn: refreshed.expiresIn,
+          };
+        }
+      }
+    }
+
     if (!token) {
       return NextResponse.json(
         { isAdmin: false, error: "Token autentikasi tidak ditemukan" },
@@ -66,9 +100,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Cryptographically verify the session token with Supabase Auth
-    const { data, error } = await supabaseAdmin.auth.getUser(token);
-    if (error || !data?.user) {
+    if (!authUser) {
       trackAndAlertAdminLoginFailure(clientIp);
       await logAuditEvent({
         event: "AUTH_FAILED",
@@ -76,7 +108,7 @@ export async function POST(req: NextRequest) {
         ip: clientIp,
         country,
         userAgent,
-        details: { error: error?.message },
+        details: { error: "Invalid or expired session token" },
       });
 
       return NextResponse.json(
@@ -85,7 +117,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const authUser = data.user;
     const userEmail = authUser.email || null;
 
     // 4. Verify admin status
@@ -103,29 +134,20 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const response = NextResponse.json({
-      isAdmin,
-      profile: profile || null,
-      email: userEmail,
-    });
+    const response = NextResponse.json(
+      {
+        isAdmin,
+        profile: profile || null,
+        email: userEmail,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
 
-    const isHttps = req.nextUrl.protocol === "https:";
-    if (isAdmin) {
-      response.cookies.set("sb-access-token", token, {
-        httpOnly: true,
-        secure: isHttps,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 3600,
-      });
-    } else {
-      response.cookies.set("sb-access-token", "", {
-        httpOnly: true,
-        secure: isHttps,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 0,
-      });
+    const isHttps = isSecureRequest(req.nextUrl.protocol);
+    if (refreshedTokens) {
+      setSessionCookies(response, refreshedTokens, isHttps);
+    } else if (isAdmin && !req.cookies.get(ACCESS_TOKEN_COOKIE)?.value) {
+      setSessionCookies(response, { accessToken: token }, isHttps);
     }
 
     return response;

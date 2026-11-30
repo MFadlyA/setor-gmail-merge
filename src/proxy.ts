@@ -3,6 +3,14 @@ import { getAdminEmails as getWhitelistedAdminEmails } from "@/lib/admin-whiteli
 import { getSupabaseAdminConfig } from "@/lib/supabase/admin";
 import { checkRateLimitByKey, getClientIp } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import {
+  ACCESS_TOKEN_COOKIE,
+  LEGACY_AUTH_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  isSecureRequest,
+  refreshSupabaseSession,
+  setSessionCookies,
+} from "@/lib/security/session-cookies";
 
 function getAdminEmails(): Set<string> {
   return new Set(getWhitelistedAdminEmails());
@@ -76,8 +84,8 @@ function extractToken(req: NextRequest): string | null {
   }
 
   const directCookie =
-    req.cookies.get("sb-access-token")?.value ||
-    req.cookies.get("sb-auth-token")?.value;
+    req.cookies.get(ACCESS_TOKEN_COOKIE)?.value ||
+    req.cookies.get(LEGACY_AUTH_COOKIE)?.value;
   if (directCookie) return directCookie;
 
   for (const cookie of req.cookies.getAll()) {
@@ -184,6 +192,9 @@ export async function proxy(req: NextRequest) {
     return applySecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
+  const isHttps = isSecureRequest(req.nextUrl.protocol);
+  let refreshedSession: { accessToken: string; refreshToken: string; expiresIn?: number } | null = null;
+
   // 1. Check if the route is an Admin UI or Admin API route
   const isAdminUiRoute = pathname.startsWith("/admin");
   const isAdminApiRoute = pathname.startsWith("/api/admin");
@@ -195,9 +206,34 @@ export async function proxy(req: NextRequest) {
       pathname.startsWith("/admin/auth/callback");
 
     if (!isPublicAdminRoute) {
-      const token = extractToken(req);
+      let token = extractToken(req);
+      let verified: { valid: boolean; email?: string; expired?: boolean } = { valid: false };
 
-      // No token provided
+      if (token) {
+        verified = await verifyTokenWithSupabase(token);
+      }
+
+      // If access token is missing or expired, transparently refresh via HttpOnly refresh cookie
+      if (!verified.valid) {
+        const refreshToken = req.cookies.get(REFRESH_TOKEN_COOKIE)?.value || null;
+        if (refreshToken) {
+          const refreshed = await refreshSupabaseSession(refreshToken);
+          if (refreshed.ok && refreshed.accessToken && refreshed.refreshToken && refreshed.user?.email) {
+            token = refreshed.accessToken;
+            refreshedSession = {
+              accessToken: refreshed.accessToken,
+              refreshToken: refreshed.refreshToken,
+              expiresIn: refreshed.expiresIn,
+            };
+            verified = {
+              valid: true,
+              email: refreshed.user.email.toLowerCase().trim(),
+            };
+          }
+        }
+      }
+
+      // No valid token even after refresh attempt
       if (!token) {
         if (isAdminApiRoute) {
           const res = NextResponse.json(
@@ -216,8 +252,7 @@ export async function proxy(req: NextRequest) {
         return applySecurityHeaders(res);
       }
 
-      // Cryptographically verify token with Supabase Auth & strictly enforce admin email whitelist
-      const verified = await verifyTokenWithSupabase(token);
+      // Strictly enforce admin email whitelist
       const adminEmails = getAdminEmails();
       const isAuthorized =
         verified.valid && Boolean(verified.email && adminEmails.has(verified.email));
@@ -243,6 +278,20 @@ export async function proxy(req: NextRequest) {
         return applySecurityHeaders(res);
       }
     }
+  } else if (
+    !pathname.startsWith("/api/auth/") &&
+    !req.cookies.get(ACCESS_TOKEN_COOKIE)?.value &&
+    req.cookies.get(REFRESH_TOKEN_COOKIE)?.value
+  ) {
+    // Transparently refresh expired access token cookie on non-admin routes when refresh cookie is present
+    const refreshed = await refreshSupabaseSession(req.cookies.get(REFRESH_TOKEN_COOKIE)!.value);
+    if (refreshed.ok && refreshed.accessToken && refreshed.refreshToken) {
+      refreshedSession = {
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken,
+        expiresIn: refreshed.expiresIn,
+      };
+    }
   }
 
   // 2. Normal progression with per-request CSP nonce propagated to Next.js SSR & outgoing headers
@@ -252,12 +301,18 @@ export async function proxy(req: NextRequest) {
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", cspHeader);
+  if (refreshedSession) {
+    requestHeaders.set("authorization", `Bearer ${refreshedSession.accessToken}`);
+  }
 
   const response = NextResponse.next({
     request: {
       headers: requestHeaders,
     },
   });
+  if (refreshedSession) {
+    setSessionCookies(response, refreshedSession, isHttps);
+  }
   return applySecurityHeaders(response, isTelegramMiniApp, nonce);
 }
 

@@ -1,9 +1,9 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { getClientIp } from "@/lib/security/rate-limiter";
 import { logUserActivity } from "@/lib/security/activity-logger";
+import { setSessionCookies } from "@/lib/security/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -101,37 +101,30 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 3. Redirect to /auth/callback with session tokens in URL hash
-    const hashParams = new URLSearchParams({
-      access_token: sbJson.access_token,
-      refresh_token: sbJson.refresh_token,
-      token_type: "bearer",
-    });
-
-    const response = NextResponse.redirect(
-      `${origin}/auth/callback#${hashParams.toString()}`
-    );
+    // 3. Issue HttpOnly session cookies for ALL authenticated users and redirect cleanly (NO tokens in URL hash)
+    const isHttps = origin.startsWith("https://");
+    const response = NextResponse.redirect(`${origin}/auth/callback`);
 
     // Clear temporary CSRF state cookie
     response.cookies.set("g_oauth_state", "", {
       httpOnly: true,
-      secure: origin.startsWith("https://"),
+      secure: isHttps,
       sameSite: "lax",
       path: "/",
       maxAge: 0,
     });
 
-    // Pre-sync admin cookie as HttpOnly if verified admin email
+    setSessionCookies(
+      response,
+      {
+        accessToken: String(sbJson.access_token),
+        refreshToken: String(sbJson.refresh_token),
+        expiresIn: typeof sbJson.expires_in === "number" ? sbJson.expires_in : undefined,
+      },
+      isHttps
+    );
+
     const userEmail = (sbJson?.user?.email || "").toLowerCase().trim();
-    if (isKnownAdminEmail(userEmail)) {
-      response.cookies.set("sb-access-token", sbJson.access_token, {
-        httpOnly: true,
-        secure: origin.startsWith("https://"),
-        sameSite: "lax",
-        path: "/",
-        maxAge: 3600,
-      });
-    }
 
     await logUserActivity({
       event: "LOGIN_SUCCESS",

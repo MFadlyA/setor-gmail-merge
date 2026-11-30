@@ -12,6 +12,7 @@ import {
 } from "@/lib/telegram-bot/auth";
 import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
 import { escapeHtml } from "@/lib/telegram-bot/format";
+import { setSessionCookies } from "@/lib/security/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -203,26 +204,38 @@ async function processTelegramAuth(
     );
   }
 
-  const hashParams = new URLSearchParams({
-    access_token: session.accessToken,
-    refresh_token: session.refreshToken,
-    token_type: "bearer",
-  });
-  const callbackUrl = `/auth/callback#${hashParams.toString()}`;
+  const isHttps = origin.startsWith("https://");
+  const callbackUrl = "/auth/callback";
 
   if (mode === "redirect") {
-    return NextResponse.redirect(`${origin}${callbackUrl}`);
+    const redirectRes = NextResponse.redirect(`${origin}${callbackUrl}`);
+    setSessionCookies(
+      redirectRes,
+      {
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+      },
+      isHttps
+    );
+    return redirectRes;
   }
 
-  return NextResponse.json(
+  const jsonRes = NextResponse.json(
     {
       success: true,
       redirectUrl: callbackUrl,
-      access_token: session.accessToken,
-      refresh_token: session.refreshToken,
     },
     { headers: { "Cache-Control": "private, no-store" } }
   );
+  setSessionCookies(
+    jsonRes,
+    {
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+    },
+    isHttps
+  );
+  return jsonRes;
 }
 
 export async function GET(req: NextRequest) {
