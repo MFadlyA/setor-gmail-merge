@@ -6,6 +6,10 @@ import {
   sanitizeErrorMessage,
 } from "@/lib/security";
 import { normalizeSecret, isValidBase32Secret } from "@/lib/totp";
+import {
+  encryptCredential,
+  isCredentialEncryptionConfigured,
+} from "@/lib/security/credential-crypto";
 
 export interface DepositSubmissionContext {
   userId: string;
@@ -319,6 +323,49 @@ export async function processUserDepositSubmission(
     };
   }
 
+  // Fail closed: NEVER persist plaintext credentials when ENCRYPTION_KEY is missing/invalid
+  if (!isCredentialEncryptionConfigured()) {
+    console.error("[USER DEPOSITS ENCRYPTION_KEY MISSING]");
+    return {
+      status: 503,
+      payload: {
+        success: false,
+        insertedCount: 0,
+        error:
+          "Enkripsi kredensial server belum aktif (ENCRYPTION_KEY tidak terkonfigurasi). Setoran ditolak demi keamanan.",
+      },
+    };
+  }
+
+  // Encrypt all credentials BEFORE inserting deposits so any crypto failure aborts cleanly
+  const encryptedCredByNormalized = new Map<
+    string,
+    { password: string | null; totp_secret: string | null }
+  >();
+  try {
+    for (const rec of records) {
+      const normKey = String(rec.normalized_gmail || "").toLowerCase();
+      const cred = credByNormalized.get(normKey);
+      encryptedCredByNormalized.set(normKey, {
+        password: cred?.password ? encryptCredential(cred.password) : null,
+        totp_secret: cred?.totp_secret ? encryptCredential(cred.totp_secret) : null,
+      });
+    }
+  } catch (encErr) {
+    console.error(
+      "[USER DEPOSITS CREDENTIAL ENCRYPT ERROR]",
+      encErr instanceof Error ? encErr.message : String(encErr)
+    );
+    return {
+      status: 503,
+      payload: {
+        success: false,
+        insertedCount: 0,
+        error: "Gagal mengenkripsi kredensial akun setoran. Silakan hubungi Admin.",
+      },
+    };
+  }
+
   const { data: inserted, error: insertErr } = await supabaseAdmin
     .from("deposits")
     .insert(records)
@@ -337,7 +384,7 @@ export async function processUserDepositSubmission(
   }
 
   const credentialRows = inserted.map((row: { id: string; normalized_gmail: string }) => {
-    const cred = credByNormalized.get(String(row.normalized_gmail || "").toLowerCase());
+    const cred = encryptedCredByNormalized.get(String(row.normalized_gmail || "").toLowerCase());
     return {
       deposit_id: row.id,
       password: cred?.password ?? null,

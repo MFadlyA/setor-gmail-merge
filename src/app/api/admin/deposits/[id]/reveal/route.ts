@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { decryptCredential } from "@/lib/security/credential-crypto";
 import { DEFAULT_CONFIG } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +60,22 @@ export async function POST(
       const direct = typeof cred?.password === "string" ? cred.password.trim() : "";
 
       if (direct && direct !== "-") {
-        value = direct;
+        try {
+          value = decryptCredential(direct);
+        } catch (decErr) {
+          console.error(
+            "[ADMIN_DEPOSIT_REVEAL_DECRYPT_ERR]",
+            decErr instanceof Error ? decErr.message : String(decErr)
+          );
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Gagal mendekripsi password setoran. Pastikan ENCRYPTION_KEY terpasang dan valid di server.",
+            },
+            { status: 500, headers: { "Cache-Control": "no-store" } }
+          );
+        }
       } else if ((deposit.category_id || "good") === "good") {
         const { data: cfgRow } = await supabaseAdmin
           .from("app_settings")
@@ -80,7 +96,22 @@ export async function POST(
       const direct =
         typeof cred?.totp_secret === "string" ? cred.totp_secret.trim() : "";
       if (direct && direct !== "-") {
-        value = direct;
+        try {
+          value = decryptCredential(direct);
+        } catch (decErr) {
+          console.error(
+            "[ADMIN_DEPOSIT_REVEAL_DECRYPT_ERR]",
+            decErr instanceof Error ? decErr.message : String(decErr)
+          );
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Gagal mendekripsi secret 2FA setoran. Pastikan ENCRYPTION_KEY terpasang dan valid di server.",
+            },
+            { status: 500, headers: { "Cache-Control": "no-store" } }
+          );
+        }
       }
     }
 

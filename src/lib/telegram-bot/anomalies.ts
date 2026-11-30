@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { decryptCredential } from "@/lib/security/credential-crypto";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { AUTO_DISBURSE_MAX_AMOUNT } from "@/lib/dana/disbursement";
 import { type InlineKeyboardMarkup, runInBackground, sendAdminMessage } from "./api";
@@ -264,13 +265,30 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
         )
       );
 
+      let decryptWarnLogged = false;
+      const safeDecryptForScan = (raw: unknown): string | null => {
+        if (typeof raw !== "string" || !raw.trim()) return null;
+        try {
+          return decryptCredential(raw.trim());
+        } catch (decErr) {
+          if (!decryptWarnLogged) {
+            decryptWarnLogged = true;
+            console.warn(
+              "[ANOMALY_SCAN_DECRYPT_WARN]",
+              decErr instanceof Error ? decErr.message : String(decErr)
+            );
+          }
+          return null;
+        }
+      };
+
       for (const res of credResults) {
         if (res.error || !res.data) continue;
         for (const c of res.data) {
           if (!c?.deposit_id) continue;
           credMap.set(String(c.deposit_id), {
-            password: typeof c.password === "string" ? c.password : null,
-            totp_secret: typeof c.totp_secret === "string" ? c.totp_secret : null,
+            password: safeDecryptForScan(c.password),
+            totp_secret: safeDecryptForScan(c.totp_secret),
           });
         }
       }
