@@ -6,7 +6,7 @@ import { AuthCard } from "./login/auth-card";
 import { CinematicFooter } from "@/components/ui/motion-footer";
 import { PlayCircle, X, Sparkles, Copy, Send, Wallet, ArrowRight } from "lucide-react";
 import { useUserProfile } from "@/context/user-profile-context";
-import { supabase } from "@/lib/supabase";
+import { checkIsAdminSession } from "@/lib/supabase/session-bridge";
 import { formatIDR } from "@/lib/utils";
 
 interface LandingViewProps {
@@ -71,24 +71,10 @@ export function LandingView({
           onSuccess={async () => {
             closeAuth();
             try {
-              const { data } = await supabase.auth.getSession();
-              const token = data?.session?.access_token;
-              if (token) {
-                const res = await fetch("/api/auth/admin-check", {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                    "X-Requested-With": "XMLHttpRequest",
-                  },
-                });
-                if (res.ok) {
-                  const json = await res.json();
-                  if (json?.isAdmin) {
-                    window.location.href = "/admin";
-                    return;
-                  }
-                }
+              const { isAdmin } = await checkIsAdminSession();
+              if (isAdmin) {
+                window.location.href = "/admin";
+                return;
               }
             } catch {}
             if (onAuthSuccess) {

@@ -34,7 +34,7 @@ import {
   getStoredCheckStatusMap,
   saveStoredCheckStatusMap,
 } from "@/lib/generated-storage";
-import { getCurrentAuthUser, insertUserDeposits, supabase } from "@/lib/supabase";
+import { getCurrentAuthUser, insertUserDeposits } from "@/lib/supabase";
 import { secureRandomInt, isValidStrictGmail } from "@/lib/security";
 import { useUserProfile } from "@/context/user-profile-context";
 import { type TotpAccount, isValidBase32Secret } from "@/lib/totp";
@@ -569,20 +569,13 @@ export function SetorView() {
 
     if (toQueryViaApi.length > 0) {
       try {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        };
-        if (supabase) {
-          const { data: sessionData } = await supabase.auth.getSession();
-          const token = sessionData?.session?.access_token;
-          if (token) {
-            headers.Authorization = `Bearer ${token}`;
-          }
-        }
         const res = await fetch("/api/gmail-check", {
           method: "POST",
-          headers,
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
           body: JSON.stringify({
             emails: toQueryViaApi.slice(0, 10).map((q) => q.email),
           }),

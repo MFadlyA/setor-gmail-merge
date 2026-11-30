@@ -3,57 +3,24 @@
 import * as React from "react";
 import { DashboardView } from "./dashboard-view";
 import { LandingView } from "./landing-view";
-import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { isSupabaseConfigured } from "@/lib/supabase";
+import {
+  checkIsAdminSession,
+  fetchClientSession,
+  subscribeClientSession,
+} from "@/lib/supabase/session-bridge";
 import { safeDecodeParam } from "@/lib/security";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
-async function syncServerAdminSession(token?: string): Promise<boolean> {
-  if (!token) return false;
-  try {
-    const res = await fetch("/api/auth/admin-check", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        "X-Requested-With": "XMLHttpRequest",
-      },
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return Boolean(json?.isAdmin);
-    }
-  } catch {}
-  return false;
-}
-
-async function checkIsAdmin(user: any, token?: string): Promise<boolean> {
-  if (!user) return false;
-  let resolvedToken = token;
-  if (!resolvedToken && supabase) {
-    try {
-      const { data } = await supabase.auth.getSession();
-      resolvedToken = data?.session?.access_token;
-    } catch {}
-  }
-  if (!resolvedToken) return false;
-  return syncServerAdminSession(resolvedToken);
-}
-
 export default function HomePage() {
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
-  const [isRestoringSession, setIsRestoringSession] = React.useState<boolean>(false);
+  const [isRestoringSession, setIsRestoringSession] = React.useState<boolean>(true);
 
   React.useEffect(() => {
     let isSubscribed = true;
 
     if (typeof window !== "undefined") {
-      try {
-        if (localStorage.getItem("setorgmail_auth") === "true") {
-          setIsRestoringSession(true);
-        }
-      } catch {}
-
       const searchParams = new URLSearchParams(window.location.search);
       const rawHash = window.location.hash.startsWith("#")
         ? window.location.hash.slice(1)
@@ -76,48 +43,7 @@ export default function HomePage() {
 
     async function checkAuth() {
       try {
-        if (isSupabaseConfigured) {
-          const { data } = await supabase.auth.getSession();
-          if (data?.session?.user) {
-            const isAdmin = await checkIsAdmin(data.session.user, data.session.access_token);
-            if (isAdmin) {
-              window.location.href = "/admin";
-              return;
-            }
-
-            try {
-              localStorage.setItem("setorgmail_auth", "true");
-            } catch {}
-            if (isSubscribed) {
-              setIsAuthenticated(true);
-              setIsRestoringSession(false);
-            }
-            return;
-          }
-
-          const localAuth =
-            typeof window !== "undefined"
-              ? localStorage.getItem("setorgmail_auth")
-              : null;
-          if (localAuth === "true") {
-            const { data: userData } = await supabase.auth.getUser();
-            if (userData?.user) {
-              const isAdmin = await checkIsAdmin(userData.user);
-              if (isAdmin) {
-                window.location.href = "/admin";
-                return;
-              }
-              if (isSubscribed) {
-                setIsAuthenticated(true);
-                setIsRestoringSession(false);
-              }
-              return;
-            }
-          }
-
-          try {
-            localStorage.removeItem("setorgmail_auth");
-          } catch {}
+        if (!isSupabaseConfigured) {
           if (isSubscribed) {
             setIsAuthenticated(false);
             setIsRestoringSession(false);
@@ -125,14 +51,20 @@ export default function HomePage() {
           return;
         }
 
-        const localAuth = localStorage.getItem("setorgmail_auth");
-        if (localAuth === "true") {
+        const session = await fetchClientSession();
+        if (session.authenticated && session.user) {
+          const { isAdmin } = await checkIsAdminSession();
+          if (isAdmin) {
+            window.location.href = "/admin";
+            return;
+          }
           if (isSubscribed) {
             setIsAuthenticated(true);
             setIsRestoringSession(false);
           }
           return;
         }
+
         if (isSubscribed) {
           setIsAuthenticated(false);
           setIsRestoringSession(false);
@@ -147,38 +79,26 @@ export default function HomePage() {
 
     checkAuth();
 
-    let authListener: any = null;
-    if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
-        if (session?.user) {
-          const isAdmin = await checkIsAdmin(session.user, session.access_token);
-          if (isAdmin) {
-            window.location.href = "/admin";
-            return;
-          }
-          try {
-            localStorage.setItem("setorgmail_auth", "true");
-          } catch {}
-          if (isSubscribed) {
-            setIsAuthenticated(true);
-            setIsRestoringSession(false);
-          }
-        } else if (event === "SIGNED_OUT") {
-          try {
-            localStorage.removeItem("setorgmail_auth");
-          } catch {}
-          if (isSubscribed) {
-            setIsAuthenticated(false);
-            setIsRestoringSession(false);
-          }
+    const unsubscribe = subscribeClientSession(async (session) => {
+      if (session.authenticated && session.user) {
+        const { isAdmin } = await checkIsAdminSession();
+        if (isAdmin) {
+          window.location.href = "/admin";
+          return;
         }
-      });
-      authListener = data.subscription;
-    }
+        if (isSubscribed) {
+          setIsAuthenticated(true);
+          setIsRestoringSession(false);
+        }
+      } else if (isSubscribed) {
+        setIsAuthenticated(false);
+        setIsRestoringSession(false);
+      }
+    });
 
     return () => {
       isSubscribed = false;
-      authListener?.unsubscribe?.();
+      unsubscribe();
     };
   }, []);
 
@@ -199,9 +119,9 @@ export default function HomePage() {
     return (
       <LandingView
         onAuthSuccess={async () => {
-          const { data } = await supabase.auth.getSession();
-          if (data?.session?.user) {
-            const isAdmin = await checkIsAdmin(data.session.user, data.session.access_token);
+          const session = await fetchClientSession(true);
+          if (session.authenticated && session.user) {
+            const { isAdmin } = await checkIsAdminSession();
             if (isAdmin) {
               window.location.href = "/admin";
               return;

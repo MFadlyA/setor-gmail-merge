@@ -4,7 +4,11 @@ import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { TopBar } from "@/components/layout/top-bar";
 import { BottomNav } from "@/components/layout/bottom-nav";
-import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { isSupabaseConfigured } from "@/lib/supabase";
+import {
+  fetchClientSession,
+  subscribeClientSession,
+} from "@/lib/supabase/session-bridge";
 import { cn } from "@/lib/utils";
 import { UserProfileProvider, useUserProfile } from "@/context/user-profile-context";
 
@@ -49,40 +53,14 @@ export function AppChrome({
 
     async function checkAuth() {
       try {
-        if (isSupabaseConfigured) {
-          const { data } = await supabase.auth.getSession();
-          if (data?.session?.user) {
-            try {
-              localStorage.setItem("setorgmail_auth", "true");
-            } catch {}
-            if (active) setIsAuthenticated(true);
-            return;
-          }
-
-          const localAuth =
-            typeof window !== "undefined"
-              ? localStorage.getItem("setorgmail_auth")
-              : null;
-          if (localAuth === "true") {
-            const { data: userData } = await supabase.auth.getUser();
-            if (userData?.user) {
-              if (active) setIsAuthenticated(true);
-              return;
-            }
-          }
-
-          try {
-            localStorage.removeItem("setorgmail_auth");
-          } catch {}
+        if (!isSupabaseConfigured) {
           if (active) setIsAuthenticated(false);
           return;
         }
-        const localAuth = localStorage.getItem("setorgmail_auth");
-        if (localAuth === "true") {
-          if (active) setIsAuthenticated(true);
-          return;
+        const session = await fetchClientSession();
+        if (active) {
+          setIsAuthenticated(Boolean(session.authenticated && session.user));
         }
-        if (active) setIsAuthenticated(false);
       } catch {
         if (active) setIsAuthenticated(false);
       }
@@ -90,27 +68,15 @@ export function AppChrome({
 
     checkAuth();
 
-    let sub: any = null;
-    if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange((event, session) => {
-        if (session?.user) {
-          try {
-            localStorage.setItem("setorgmail_auth", "true");
-          } catch {}
-          if (active) setIsAuthenticated(true);
-        } else if (event === "SIGNED_OUT") {
-          try {
-            localStorage.removeItem("setorgmail_auth");
-          } catch {}
-          if (active) setIsAuthenticated(false);
-        }
-      });
-      sub = data.subscription;
-    }
+    const unsubscribe = subscribeClientSession((session) => {
+      if (active) {
+        setIsAuthenticated(Boolean(session.authenticated && session.user));
+      }
+    });
 
     return () => {
       active = false;
-      sub?.unsubscribe?.();
+      unsubscribe();
     };
   }, [pathname]);
 

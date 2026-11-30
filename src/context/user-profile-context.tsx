@@ -15,7 +15,6 @@ import {
 import { type EWalletMethod } from "@/components/ui/ewallet-logos";
 import { getStoredEWalletData } from "@/lib/generated-storage";
 import {
-  supabase,
   getCurrentAuthUser,
   fetchUserProfile,
   updateUserProfile,
@@ -29,6 +28,7 @@ import {
   type SiteConfig,
   DEFAULT_SITE_CONFIG,
 } from "@/lib/supabase";
+import { subscribeClientSession } from "@/lib/supabase/session-bridge";
 
 export interface UserStats {
   total: number;
@@ -392,32 +392,28 @@ export function UserProfileProvider({ children }: { children: React.ReactNode })
     }
   }, [refreshSiteConfig]);
 
-  // Fetch on mount and revalidate on auth changes
+  // Fetch on mount and revalidate on auth changes (HttpOnly cookie session bridge)
   React.useEffect(() => {
     refreshAll();
 
-    let authSub: any = null;
-    if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange((event, session) => {
-        if (session?.user) {
-          refreshAll();
-        } else if (event === "SIGNED_OUT") {
-          setUserProfile(defaultProfile);
-          setUserId(null);
-          setStats(defaultStats);
-          setWallet(defaultWallet);
-          setDeposits([]);
-          setWithdrawals([]);
-          setTransactions([]);
-          setTickets([]);
-          setAvatarImage(null);
-        }
-      });
-      authSub = data.subscription;
-    }
+    const unsubscribe = subscribeClientSession((session) => {
+      if (session.authenticated && session.user) {
+        refreshAll();
+      } else {
+        setUserProfile(defaultProfile);
+        setUserId(null);
+        setStats(defaultStats);
+        setWallet(defaultWallet);
+        setDeposits([]);
+        setWithdrawals([]);
+        setTransactions([]);
+        setTickets([]);
+        setAvatarImage(null);
+      }
+    });
 
     return () => {
-      authSub?.unsubscribe?.();
+      unsubscribe();
     };
   }, [refreshAll]);
 

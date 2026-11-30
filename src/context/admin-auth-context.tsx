@@ -1,9 +1,13 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase/client";
-import { User } from "@supabase/supabase-js";
-import { getAuthCallbackUrl } from "@/lib/url-helpers";
+import {
+  type ClientAuthUser,
+  checkIsAdminSession,
+  clearClientSessionState,
+  fetchClientSession,
+  subscribeClientSession,
+} from "@/lib/supabase/session-bridge";
 
 export interface AdminProfile {
   id: string;
@@ -16,7 +20,7 @@ export interface AdminProfile {
 }
 
 interface AdminAuthContextType {
-  user: User | null;
+  user: ClientAuthUser | null;
   profile: AdminProfile | null;
   isAdmin: boolean;
   isLoading: boolean;
@@ -34,55 +38,38 @@ const AdminAuthContext = createContext<AdminAuthContextType | undefined>(
 );
 
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<ClientAuthUser | null>(null);
   const [profile, setProfile] = useState<AdminProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const checkAdminPrivileges = async (currentUser: User, sessionToken?: string) => {
+  const checkAdminPrivileges = async (currentUser: ClientAuthUser) => {
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "X-Requested-With": "XMLHttpRequest",
-      };
-      if (sessionToken) {
-        headers["Authorization"] = `Bearer ${sessionToken}`;
-      }
+      const data = await checkIsAdminSession();
+      setIsAdmin(data.isAdmin);
+      const resolvedAvatar =
+        (data.profile?.avatar_url as string | undefined) ||
+        (currentUser.user_metadata?.avatar_url as string | undefined) ||
+        (currentUser.user_metadata?.picture as string | undefined) ||
+        null;
 
-      const res = await fetch("/api/auth/admin-check", {
-        method: "POST",
-        headers,
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setIsAdmin(!!data.isAdmin);
-        const resolvedAvatar =
-          data.profile?.avatar_url ||
-          currentUser.user_metadata?.avatar_url ||
-          currentUser.user_metadata?.picture ||
-          null;
-
-        if (data.profile) {
-          setProfile({
-            ...data.profile,
-            avatar_url: resolvedAvatar,
-          });
-        } else {
-          setProfile({
-            id: currentUser.id,
-            name:
-              currentUser.user_metadata?.full_name ||
-              currentUser.user_metadata?.name ||
-              currentUser.email?.split("@")[0] ||
-              "Administrator",
-            email: currentUser.email || null,
-            role: data.isAdmin ? "Admin" : "User",
-            avatar_url: resolvedAvatar,
-          });
-        }
+      if (data.profile) {
+        setProfile({
+          ...(data.profile as AdminProfile),
+          avatar_url: resolvedAvatar,
+        });
       } else {
-        setIsAdmin(false);
+        setProfile({
+          id: currentUser.id,
+          name:
+            (currentUser.user_metadata?.full_name as string | undefined) ||
+            (currentUser.user_metadata?.name as string | undefined) ||
+            currentUser.email?.split("@")[0] ||
+            "Administrator",
+          email: currentUser.email || null,
+          role: data.isAdmin ? "Admin" : "User",
+          avatar_url: resolvedAvatar,
+        });
       }
     } catch (err) {
       console.error("Failed to verify admin status:", err);
@@ -93,13 +80,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const initAuth = async () => {
     try {
       setIsLoading(true);
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      const session = await fetchClientSession(true);
 
-      if (session?.user) {
+      if (session.authenticated && session.user) {
         setUser(session.user);
-        await checkAdminPrivileges(session.user, session.access_token);
+        await checkAdminPrivileges(session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -115,12 +100,10 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     initAuth();
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session?.user) {
+    const unsubscribe = subscribeClientSession(async (session) => {
+      if (session.authenticated && session.user) {
         setUser(session.user);
-        await checkAdminPrivileges(session.user, session.access_token);
+        await checkAdminPrivileges(session.user);
       } else {
         setUser(null);
         setProfile(null);
@@ -130,51 +113,26 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => {
-      subscription.unsubscribe();
+      unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const signInWithGoogle = async (customRedirectTo?: string) => {
+  const signInWithGoogle = async (_customRedirectTo?: string) => {
     try {
-      const callbackUrl = customRedirectTo || getAuthCallbackUrl("/admin/auth/callback");
-
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: callbackUrl,
-          queryParams: {
-            access_type: "offline",
-            prompt: "consent",
-          },
-        },
-      });
-      return { error: error as Error | null };
+      if (typeof window !== "undefined") {
+        window.location.href = "/api/auth/google";
+      }
+      return { error: null };
     } catch (err: any) {
       return { error: err };
     }
   };
 
-  const signInWithPassword = async (email: string, pass: string) => {
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password: pass,
-      });
-
-      if (error) {
-        return { error };
-      }
-
-      if (data?.user) {
-        setUser(data.user);
-        await checkAdminPrivileges(data.user, data.session?.access_token);
-      }
-
-      return { error: null };
-    } catch (err: any) {
-      return { error: err };
-    }
+  const signInWithPassword = async (_email: string, _pass: string) => {
+    return {
+      error: new Error("Akun administrator wajib masuk melalui Google."),
+    };
   };
 
   const signOut = async () => {
@@ -182,9 +140,10 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(true);
       await fetch("/api/auth/logout", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "X-Requested-With": "XMLHttpRequest" },
       }).catch(() => {});
-      await supabase.auth.signOut();
+      clearClientSessionState();
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
@@ -203,10 +162,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAdminStatus = async () => {
     if (user) {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      await checkAdminPrivileges(user, session?.access_token);
+      await checkAdminPrivileges(user);
     }
   };
 

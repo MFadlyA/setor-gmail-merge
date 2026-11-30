@@ -2,8 +2,12 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
 import { safeDecodeParam } from "@/lib/security";
+import {
+  checkIsAdminSession,
+  fetchClientSession,
+  scrubLegacyAuthStorage,
+} from "@/lib/supabase/session-bridge";
 import { Loader2, ShieldCheck } from "lucide-react";
 
 function CallbackHandler() {
@@ -17,35 +21,19 @@ function CallbackHandler() {
   React.useEffect(() => {
     let resolved = false;
 
-    const resolveAndRedirect = async (user?: any, token?: string) => {
-      if (resolved || !user) return;
+    const resolveAndRedirect = async () => {
+      if (resolved) return;
       resolved = true;
 
-      try {
-        localStorage.setItem("setorgmail_auth", "true");
-      } catch {}
+      scrubLegacyAuthStorage();
 
-      let isAdmin = false;
-
-      if (token) {
-        try {
-          const res = await fetch("/api/auth/admin-check", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-              "X-Requested-With": "XMLHttpRequest",
-            },
-          });
-          if (res.ok) {
-            const checkData = await res.json();
-            isAdmin = Boolean(checkData.isAdmin);
-          }
-        } catch (apiErr) {
-          console.warn("admin-check verification notice:", apiErr);
-        }
+      const session = await fetchClientSession(true);
+      if (!session.authenticated || !session.user) {
+        window.location.href = "/login?error=unauthorized";
+        return;
       }
 
+      const { isAdmin } = await checkIsAdminSession();
       if (isAdmin) {
         setIsAdminDetected(true);
         setStatusText("Akun Administrator terverifikasi! Mengarahkan ke Dashboard Admin...");
@@ -59,14 +47,12 @@ function CallbackHandler() {
 
     async function handleAuth() {
       try {
-        // Parse both query search (?...) and hash fragment (#...)
         const searchParams = new URLSearchParams(window.location.search);
         const rawHash = window.location.hash.startsWith("#")
           ? window.location.hash.substring(1)
           : window.location.hash;
         const hashParams = new URLSearchParams(rawHash);
 
-        // Check for error in query or hash
         const error = hashParams.get("error") || searchParams.get("error");
         const errorDescription =
           hashParams.get("error_description") ||
@@ -76,7 +62,7 @@ function CallbackHandler() {
           console.error("[OAuth Error]", error, errorDescription);
           setErrorMessage(
             safeDecodeParam(errorDescription || error, 180) ||
-              "Otentikasi Google gagal."
+              "Otentikasi gagal."
           );
           try {
             window.history.replaceState(null, "", window.location.pathname);
@@ -87,7 +73,7 @@ function CallbackHandler() {
           return;
         }
 
-        // 0. If returning from direct Telegram OAuth redirect (#tgAuthResult=<base64url>)
+        // 0. Direct Telegram OAuth redirect (#tgAuthResult=<base64url>) -> bind HttpOnly cookie server-side
         const tgResultMatch = window.location.href.match(/[#?&]tgAuthResult=([A-Za-z0-9\-_=]+)/);
         const rawTgResult =
           tgResultMatch?.[1] || hashParams.get("tgAuthResult") || searchParams.get("tgAuthResult");
@@ -104,6 +90,7 @@ function CallbackHandler() {
           const tgPayload = JSON.parse(window.atob(b64));
           const tgRes = await fetch("/api/auth/telegram", {
             method: "POST",
+            credentials: "same-origin",
             headers: {
               "Content-Type": "application/json",
               "X-Requested-With": "XMLHttpRequest",
@@ -111,7 +98,7 @@ function CallbackHandler() {
             body: JSON.stringify(tgPayload),
           });
           const tgJson = await tgRes.json().catch(() => null);
-          if (!tgRes.ok || !tgJson?.success || !tgJson?.access_token || !tgJson?.refresh_token) {
+          if (!tgRes.ok || !tgJson?.success) {
             setErrorMessage(
               tgJson?.error || "Verifikasi otentikasi Telegram gagal. Silakan coba lagi."
             );
@@ -120,91 +107,48 @@ function CallbackHandler() {
             }, 3500);
             return;
           }
-          const { data: tgSessionData, error: tgSessionErr } = await supabase.auth.setSession({
-            access_token: tgJson.access_token,
-            refresh_token: tgJson.refresh_token,
-          });
-          if (!tgSessionErr && tgSessionData?.session?.user) {
-            await resolveAndRedirect(
-              tgSessionData.session.user,
-              tgSessionData.session.access_token
-            );
-            return;
-          }
-        }
-
-        // 1. If access_token & refresh_token are in hash (Implicit Grant)
-        const accessToken = hashParams.get("access_token");
-        const refreshToken = hashParams.get("refresh_token");
-        if (accessToken && refreshToken) {
-          // Immediately scrub tokens from URL hash & browser history
-          try {
-            window.history.replaceState(null, "", window.location.pathname + window.location.search);
-          } catch {}
-          const { data, error: setSessionError } =
-            await supabase.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            });
-          if (!setSessionError && data?.session?.user) {
-            await resolveAndRedirect(data.session.user, data.session.access_token);
-            return;
-          }
-        }
-
-        // 2. If code in query (PKCE flow)
-        const code = searchParams.get("code");
-        if (code) {
-          const { data, error: exchangeError } =
-            await supabase.auth.exchangeCodeForSession(code);
-          if (!exchangeError && data?.session?.user) {
-            await resolveAndRedirect(data.session.user, data.session.access_token);
-            return;
-          }
-        }
-
-        // 3. Check existing session / onAuthStateChange
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.user) {
-          await resolveAndRedirect(
-            sessionData.session.user,
-            sessionData.session.access_token
-          );
+          await resolveAndRedirect();
           return;
         }
 
-        // 4. Listen for auth change
-        const { data: listener } = supabase.auth.onAuthStateChange(
-          async (_event, session) => {
-            if (session?.user) {
-              listener.subscription.unsubscribe();
-              await resolveAndRedirect(session.user, session.access_token);
-            }
+        // 1. Legacy recovery hash from Supabase resetPasswordForEmail (#access_token=...):
+        // scrub hash immediately and bind strictly to HttpOnly cookies server-side
+        const accessToken = hashParams.get("access_token");
+        const refreshToken = hashParams.get("refresh_token");
+        if (accessToken) {
+          try {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          } catch {}
+          const syncRes = await fetch("/api/auth/session", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify({
+              action: "sync_tokens",
+              accessToken,
+              refreshToken: refreshToken || undefined,
+            }),
+          });
+          if (!syncRes.ok) {
+            setErrorMessage("Tautan pemulihan tidak valid atau telah kedaluwarsa.");
+            setTimeout(() => {
+              window.location.href = "/login";
+            }, 3500);
+            return;
           }
-        );
+          await resolveAndRedirect();
+          return;
+        }
 
-        // Timeout fallback after 3.5 seconds
-        setTimeout(async () => {
-          if (!resolved) {
-            const { data: finalCheck } = await supabase.auth.getSession();
-            if (finalCheck?.session?.user) {
-              await resolveAndRedirect(
-                finalCheck.session.user,
-                finalCheck.session.access_token
-              );
-            } else {
-              window.location.href = "/";
-            }
-          }
-        }, 3500);
-
-        return () => {
-          listener?.subscription?.unsubscribe();
-        };
+        // 2. Standard HttpOnly cookie callback (Google OAuth / Telegram Widget redirect)
+        await resolveAndRedirect();
       } catch (err: any) {
         console.error("[Callback Exception]", err);
         setErrorMessage(
-          err?.message || "Terjadi kesalahan saat memproses login Google."
+          err?.message || "Terjadi kesalahan saat memproses login."
         );
         setTimeout(() => {
           window.location.href = "/login";

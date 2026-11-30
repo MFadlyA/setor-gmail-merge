@@ -1,4 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
+import { supabase } from "./supabase/client";
+import { fetchClientSession } from "./supabase/session-bridge";
 import {
   type UserProfile,
   type DepositRecord,
@@ -27,32 +28,17 @@ export const isSupabaseConfigured = Boolean(
     !supabaseUrl.includes("<")
 );
 
-export const supabase = createClient(
-  supabaseUrl,
-  supabaseAnonKey || "placeholder-key",
-  {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  }
-);
+export { supabase };
 
 /* ------------------------------------------------------------------ */
-/* Auth & Session Helpers (A01 & A07)                                 */
+/* Auth & Session Helpers (A01, A07, H-6 HttpOnly Cookie Bridge)      */
 /* ------------------------------------------------------------------ */
 
 export async function getCurrentAuthUser() {
   if (!isSupabaseConfigured) return null;
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (sessionData?.session?.user) {
-      return sessionData.session.user;
-    }
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data?.user) return null;
-    return data.user;
+    const session = await fetchClientSession();
+    return session.authenticated ? session.user : null;
   } catch {
     return null;
   }
@@ -331,12 +317,9 @@ export async function insertUserDeposits(
   }
 
   try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user || (await getCurrentAuthUser());
+    const user = await getCurrentAuthUser();
 
-    if (!user || user.id !== userId || !session?.access_token) {
+    if (!user || user.id !== userId) {
       return { success: false, insertedCount: 0, error: "Akses ditolak: Sesi tidak sah." };
     }
 
@@ -377,9 +360,9 @@ export async function insertUserDeposits(
 
     const res = await fetch("/api/user/deposits", {
       method: "POST",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
         "X-Requested-With": "XMLHttpRequest",
       },
       body: JSON.stringify({
@@ -421,10 +404,8 @@ export async function updateUserDepositsContact(
 ): Promise<{ success: boolean; error?: string }> {
   if (!isSupabaseConfigured) return { success: true };
   try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
+    const user = await getCurrentAuthUser();
+    if (!user) {
       return { success: false, error: "Sesi login tidak ditemukan." };
     }
 
@@ -435,9 +416,9 @@ export async function updateUserDepositsContact(
 
     const res = await fetch("/api/user/deposits", {
       method: "PATCH",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
         "X-Requested-With": "XMLHttpRequest",
       },
       body: JSON.stringify({
@@ -536,10 +517,8 @@ export async function inquireUserDanaAccount(params: {
   amount: number;
 }): Promise<DanaInquiryClientResult> {
   try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session?.access_token) {
+    const user = await getCurrentAuthUser();
+    if (!user) {
       return { success: false, error: "Sesi login tidak ditemukan. Silakan login ulang." };
     }
 
@@ -550,9 +529,9 @@ export async function inquireUserDanaAccount(params: {
 
     const res = await fetch("/api/user/withdrawals/inquiry", {
       method: "POST",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
         "X-Requested-With": "XMLHttpRequest",
       },
       body: JSON.stringify({
@@ -611,10 +590,7 @@ export async function insertWithdrawalRequest(
   error?: string;
 }> {
   try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user || (await getCurrentAuthUser());
+    const user = await getCurrentAuthUser();
     if (!user || user.id !== userId) {
       return { success: false, error: "Akses ditolak: Sesi tidak sah." };
     }
@@ -636,15 +612,11 @@ export async function insertWithdrawalRequest(
       return { success: true, id: `w-${Date.now()}` };
     }
 
-    if (!session?.access_token) {
-      return { success: false, error: "Akses ditolak: Token sesi tidak ditemukan." };
-    }
-
     const res = await fetch("/api/user/withdrawals", {
       method: "POST",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
         "X-Requested-With": "XMLHttpRequest",
       },
       body: JSON.stringify({

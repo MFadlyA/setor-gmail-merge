@@ -26,7 +26,6 @@ import { StatusBadge } from "@/components/ui/status";
 import { EmptyState, PageShell, Reveal } from "@/components/layout/page-shell";
 import { splitLines } from "@/lib/email";
 import { useUserProfile } from "@/context/user-profile-context";
-import { supabase } from "@/lib/supabase";
 import {
   getStoredCheckStatusMap,
   saveStoredCheckStatusMap,
@@ -254,21 +253,13 @@ export function CheckerView() {
     const t0 = Date.now();
 
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "X-Requested-With": "XMLHttpRequest",
-      };
-      if (supabase) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData?.session?.access_token;
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-      }
-
       const res = await fetch("/api/gmail-check", {
         method: "POST",
-        headers,
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
         body: JSON.stringify({ emails: uniqueLines }),
         signal: controller.signal,
       });

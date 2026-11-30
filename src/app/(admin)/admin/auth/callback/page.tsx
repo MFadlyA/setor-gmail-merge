@@ -2,8 +2,12 @@
 
 import { useEffect, useState, Suspense } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase/client";
 import { safeDecodeParam } from "@/lib/security";
+import {
+  checkIsAdminSession,
+  clearClientSessionState,
+  fetchClientSession,
+} from "@/lib/supabase/session-bridge";
 import { Loader2, ShieldCheck, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +21,6 @@ function AuthCallbackContent() {
 
     const processAuth = async () => {
       try {
-        // 1. Check for OAuth errors in URL query or hash
         const urlParams = new URLSearchParams(window.location.search);
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         const oauthError =
@@ -40,85 +43,38 @@ function AuthCallbackContent() {
           } catch {}
         }
 
-        // 2. If PKCE code exists in query params, exchange it
-        const code = urlParams.get("code");
-        if (code) {
-          const { error: exchangeErr } =
-            await supabase.auth.exchangeCodeForSession(code);
-          if (exchangeErr) {
-            console.warn("Code exchange warning:", exchangeErr);
+        // Verify HttpOnly session cookie server-side
+        const session = await fetchClientSession(true);
+        if (!session.authenticated || !session.user) {
+          if (isMounted) {
+            router.push("/login?error=unauthorized");
           }
-        }
-
-        // 3. Get current session (handles both code exchange and hash #access_token)
-        const {
-          data: { session },
-          error: sessionErr,
-        } = await supabase.auth.getSession();
-
-        if (sessionErr || !session?.user) {
-          // Listen to state change if hash is being parsed by supabase-js
-          const { data: authListener } = supabase.auth.onAuthStateChange(
-            async (_event, currentSession) => {
-              if (currentSession?.user) {
-                authListener.subscription.unsubscribe();
-                await verifyAndRedirect(currentSession.user, currentSession.access_token);
-              }
-            }
-          );
-
-          // Timeout fallback
-          setTimeout(() => {
-            if (isMounted) {
-              router.push("/login?error=unauthorized");
-            }
-          }, 3500);
           return;
         }
 
-        await verifyAndRedirect(session.user, session.access_token);
-      } catch (err: any) {
-        console.error("Auth callback exception:", err);
-        if (isMounted) {
-          setErrorMsg(err?.message || "Gagal memproses autentikasi");
-        }
-      }
-    };
-
-    const verifyAndRedirect = async (_user: any, token?: string) => {
-      try {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        };
-        if (token) headers["Authorization"] = `Bearer ${token}`;
-
-        const res = await fetch("/api/auth/admin-check", {
-          method: "POST",
-          headers,
-        });
-
-        const data = await res.json();
-
-        if (data.isAdmin) {
-          // Authorized Admin -> navigate strictly to /admin subpaths (prevents /\evil.com open redirect)
-          const urlParams = new URLSearchParams(window.location.search);
+        const { isAdmin } = await checkIsAdminSession();
+        if (isAdmin) {
           const next = urlParams.get("next");
           const isSafeAdminPath =
             Boolean(next) &&
             next!.startsWith("/admin") &&
             !next!.startsWith("//") &&
             !next!.includes("\\");
-          const destination = isSafeAdminPath ? next! : "/admin";
-          window.location.href = destination;
+          window.location.href = isSafeAdminPath ? next! : "/admin";
         } else {
-          // Authenticated but not an admin -> sign out and reject
-          await supabase.auth.signOut();
+          await fetch("/api/auth/logout", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+          }).catch(() => {});
+          clearClientSessionState();
           window.location.href = "/login?error=not_admin";
         }
-      } catch (err) {
-        console.error("Admin verification error:", err);
-        window.location.href = "/login?error=unauthorized";
+      } catch (err: any) {
+        console.error("Auth callback exception:", err);
+        if (isMounted) {
+          setErrorMsg(err?.message || "Gagal memproses autentikasi");
+        }
       }
     };
 

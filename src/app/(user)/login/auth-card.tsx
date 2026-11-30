@@ -24,6 +24,10 @@ import { TelegramButton } from "./telegram-button";
 import { Divider } from "./divider";
 
 import { supabase } from "@/lib/supabase";
+import {
+  checkIsAdminSession,
+  setClientSessionState,
+} from "@/lib/supabase/session-bridge";
 
 type AuthMode = "login" | "register" | "forgot";
 
@@ -51,28 +55,8 @@ export interface AuthCardProps {
   initialMode?: AuthMode;
 }
 
-async function syncServerAdminCookie(token?: string): Promise<boolean> {
-  if (!token) return false;
-  try {
-    const res = await fetch("/api/auth/admin-check", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        "X-Requested-With": "XMLHttpRequest",
-      },
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return Boolean(json?.isAdmin);
-    }
-  } catch {}
-  return false;
-}
-
-async function getPostLoginRedirect(user?: any, token?: string): Promise<string> {
-  if (!user || !token) return "/";
-  const isAdmin = await syncServerAdminCookie(token);
+async function getPostLoginRedirect(): Promise<string> {
+  const { isAdmin } = await checkIsAdminSession();
   return isAdmin ? "/admin" : "/";
 }
 
@@ -119,84 +103,76 @@ export function AuthCard({
   const handleGoogleCredential = React.useCallback(async (credential: string) => {
     setIsLoading(true);
     try {
-      if (supabase) {
-        const { data, error } = await supabase.auth.signInWithIdToken({
-          provider: "google",
-          token: credential,
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({
+          provider: "google_id_token",
+          idToken: credential,
+        }),
+      });
+      const result = await res.json().catch(() => null);
+
+      if (!res.ok || !result?.success || !result?.user) {
+        toast.error("Gagal Masuk dengan Google", {
+          description: result?.error || "Autentikasi Google gagal.",
         });
-
-        if (error) {
-          toast.error("Gagal Masuk dengan Google", {
-            description: error.message,
-          });
-          setIsLoading(false);
-          return;
-        }
-
-        if (data?.user) {
-          const isAdmin = await syncServerAdminCookie(data.session?.access_token);
-
-          if (isAdmin) {
-            try {
-              localStorage.setItem("setorgmail_auth", "true");
-            } catch {}
-
-            toast.success("Selamat datang Administrator!", {
-              description: "Mengarahkan ke Dashboard Admin...",
-            });
-            window.location.href = "/admin";
-            return;
-          }
-
-          try {
-            const { data: existingProfile } = await supabase
-              .from("profiles")
-              .select("id")
-              .eq("id", data.user.id)
-              .maybeSingle();
-
-            if (!existingProfile) {
-              const fullName =
-                data.user.user_metadata?.full_name ||
-                data.user.user_metadata?.name ||
-                data.user.email?.split("@")[0] ||
-                "Pengguna";
-
-              await supabase.from("profiles").upsert(
-                {
-                  id: data.user.id,
-                  name: fullName,
-                  email: data.user.email || "",
-                  role: "User",
-                },
-                { onConflict: "id", ignoreDuplicates: true }
-              );
-            }
-          } catch (profileErr) {
-            console.warn("Profile init notice:", profileErr);
-          }
-
-          try {
-            localStorage.setItem("setorgmail_auth", "true");
-          } catch {}
-
-          toast.success("Masuk dengan Google berhasil!", {
-            description: "Selamat datang kembali.",
-          });
-
-          const targetUrl = await getPostLoginRedirect(data.user, data.session?.access_token);
-          if (targetUrl === "/admin") {
-            window.location.href = "/admin";
-            return;
-          }
-          if (onSuccessRef.current) {
-            onSuccessRef.current();
-          } else {
-            window.location.href = targetUrl;
-          }
-          return;
-        }
+        setIsLoading(false);
+        return;
       }
+
+      setClientSessionState(result.user, result.accessToken || null);
+
+      if (result.isAdmin) {
+        toast.success("Selamat datang Administrator!", {
+          description: "Mengarahkan ke Dashboard Admin...",
+        });
+        window.location.href = "/admin";
+        return;
+      }
+
+      try {
+        const { data: existingProfile } = await supabase
+          .from("profiles")
+          .select("id")
+          .eq("id", result.user.id)
+          .maybeSingle();
+
+        if (!existingProfile) {
+          const fullName =
+            result.user.user_metadata?.full_name ||
+            result.user.user_metadata?.name ||
+            result.user.email?.split("@")[0] ||
+            "Pengguna";
+
+          await supabase.from("profiles").upsert(
+            {
+              id: result.user.id,
+              name: fullName,
+              email: result.user.email || "",
+              role: "User",
+            },
+            { onConflict: "id", ignoreDuplicates: true }
+          );
+        }
+      } catch (profileErr) {
+        console.warn("Profile init notice:", profileErr);
+      }
+
+      toast.success("Masuk dengan Google berhasil!", {
+        description: "Selamat datang kembali.",
+      });
+
+      if (onSuccessRef.current) {
+        onSuccessRef.current();
+      } else {
+        window.location.href = "/";
+      }
+      return;
     } catch (err: unknown) {
       console.error("Google ID Token sign-in error:", err);
       toast.error("Terjadi kendala saat autentikasi Google.");
@@ -239,6 +215,7 @@ export function AuthCard({
     try {
       const res = await fetch("/api/auth/email", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
@@ -247,21 +224,22 @@ export function AuthCard({
       });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || "Autentikasi gagal.");
-      if (registering && !result.session) {
+      if (registering && !result.authenticated) {
         toast.success("Pendaftaran berhasil. Periksa email kamu untuk verifikasi.");
         switchMode("login");
         return;
       }
-      const { data, error } = await supabase.auth.setSession(result.session);
-      if (error || !data.user || !data.session) throw new Error(error?.message || "Sesi tidak dapat dibuka.");
+      if (!result.user || !result.accessToken) {
+        throw new Error("Sesi tidak dapat dibuka.");
+      }
+      setClientSessionState(result.user, result.accessToken);
       if (registering) {
         await supabase.from("profiles").upsert({
-          id: data.user.id, email: data.user.email, name: registerForm.name.trim(), role: "User",
+          id: result.user.id, email: result.user.email, name: registerForm.name.trim(), role: "User",
         }, { onConflict: "id", ignoreDuplicates: true });
       }
-      try { localStorage.setItem("setorgmail_auth", "true"); } catch {}
       toast.success(registering ? "Pendaftaran berhasil!" : "Selamat datang kembali!");
-      const target = await getPostLoginRedirect(data.user, data.session.access_token);
+      const target = await getPostLoginRedirect();
       if (target === "/admin" || !onSuccess) window.location.href = target;
       else onSuccess();
     } catch (error) {

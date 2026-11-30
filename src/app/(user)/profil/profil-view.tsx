@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useUserProfile } from "@/context/user-profile-context";
-import { supabase } from "@/lib/supabase";
+import { clearClientSessionState } from "@/lib/supabase/session-bridge";
 import { cn, formatDateTime, formatIDR } from "@/lib/utils";
 import { TarikSaldoModal } from "@/app/(user)/saldo/tarik-saldo-modal";
 import { TelegramLinkCard } from "@/app/(user)/profil/telegram-link-card";
@@ -301,25 +301,16 @@ export function ProfilView() {
                 type="button"
                 onClick={async () => {
                   try {
-                    const logoutHeaders: Record<string, string> = {
-                      "X-Requested-With": "XMLHttpRequest",
-                    };
-                    if (supabase) {
-                      const { data: sessionData } = await supabase.auth.getSession();
-                      if (sessionData?.session?.access_token) {
-                        logoutHeaders.Authorization = `Bearer ${sessionData.session.access_token}`;
-                      }
-                    }
                     await fetch("/api/auth/logout", {
                       method: "POST",
-                      headers: logoutHeaders,
+                      credentials: "same-origin",
+                      headers: {
+                        "X-Requested-With": "XMLHttpRequest",
+                      },
                     }).catch(() => {});
-                    if (supabase) {
-                      await supabase.auth.signOut();
-                    }
                   } catch {}
+                  clearClientSessionState();
                   try {
-                    localStorage.removeItem("setorgmail_auth");
                     localStorage.removeItem("setorgmail_cached_profile_v1");
                     localStorage.removeItem("setorgmail_cached_stats_v1");
                     localStorage.removeItem("setorgmail_cached_wallet_v1");

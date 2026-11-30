@@ -3,28 +3,16 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { LandingView } from "@/app/(user)/landing-view";
-import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { isSupabaseConfigured } from "@/lib/supabase";
+import {
+  checkIsAdminSession,
+  fetchClientSession,
+} from "@/lib/supabase/session-bridge";
 import { Loader2 } from "lucide-react";
 
-async function getPostAuthDestination(user?: any, token?: string): Promise<string> {
-  if (!user || !token) return "/";
-
-  try {
-    const res = await fetch("/api/auth/admin-check", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        "X-Requested-With": "XMLHttpRequest",
-      },
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (json?.isAdmin) return "/admin";
-    }
-  } catch {}
-
-  return "/";
+async function getPostAuthDestination(): Promise<string> {
+  const { isAdmin } = await checkIsAdminSession();
+  return isAdmin ? "/admin" : "/";
 }
 
 export function LoginViewClient() {
@@ -37,23 +25,12 @@ export function LoginViewClient() {
     async function verifyExistingAuth() {
       try {
         if (isSupabaseConfigured) {
-          const { data } = await supabase.auth.getSession();
-          if (data?.session?.user) {
-            try {
-              localStorage.setItem("setorgmail_auth", "true");
-            } catch {}
-            const dest = await getPostAuthDestination(data.session.user, data.session.access_token);
+          const session = await fetchClientSession();
+          if (session.authenticated && session.user) {
+            const dest = await getPostAuthDestination();
             window.location.href = dest;
             return;
           }
-        }
-        const localAuth =
-          typeof window !== "undefined"
-            ? localStorage.getItem("setorgmail_auth")
-            : null;
-        if (localAuth === "true") {
-          window.location.href = "/";
-          return;
         }
       } catch (err) {
         console.warn("Auth check error in login page:", err);
@@ -82,9 +59,9 @@ export function LoginViewClient() {
       defaultModalMode="login"
       onAuthSuccess={async () => {
         try {
-          const { data } = await supabase.auth.getSession();
-          if (data?.session?.user) {
-            const dest = await getPostAuthDestination(data.session.user, data.session.access_token);
+          const session = await fetchClientSession(true);
+          if (session.authenticated && session.user) {
+            const dest = await getPostAuthDestination();
             window.location.href = dest;
             return;
           }
