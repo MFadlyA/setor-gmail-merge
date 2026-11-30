@@ -1,3 +1,5 @@
+import { NextRequest, NextResponse } from "next/server";
+import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "./supabase/admin";
 import {
   DEFAULT_ADMIN_EMAILS,
@@ -6,6 +8,115 @@ import {
 } from "./admin-whitelist";
 
 export { DEFAULT_ADMIN_EMAILS, getAdminEmails, isKnownAdminEmail };
+
+export function extractUserAuthToken(req: NextRequest): string | null {
+  const authHeader = req.headers.get("authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const t = authHeader.slice(7).trim();
+    if (t) return t;
+  }
+  const directCookie =
+    req.cookies.get("sb-access-token")?.value ||
+    req.cookies.get("sb-auth-token")?.value;
+  if (directCookie) return directCookie;
+
+  for (const cookie of req.cookies.getAll()) {
+    if (cookie.name.startsWith("sb-") && cookie.name.endsWith("-auth-token")) {
+      try {
+        const parsed = JSON.parse(decodeURIComponent(cookie.value));
+        if (Array.isArray(parsed) && typeof parsed[0] === "string") return parsed[0];
+        if (typeof parsed?.access_token === "string") return parsed.access_token;
+      } catch {
+        if (cookie.value) return cookie.value;
+      }
+    }
+  }
+  return null;
+}
+
+export function isUserBanned(bannedUntil?: string | null): boolean {
+  return Boolean(bannedUntil && new Date(bannedUntil).getTime() > Date.now());
+}
+
+/**
+ * Centralized authentication & active-status guard for user API routes (S-7).
+ * Verifies the Supabase session JWT and rejects banned users (`banned_until > now()`).
+ */
+export async function requireActiveUserAuth(
+  req: NextRequest,
+  options?: {
+    flagKey?: "success" | "ok";
+    extraErrorPayload?: Record<string, unknown>;
+    missingMessage?: string;
+    invalidMessage?: string;
+    bannedMessage?: string;
+  }
+): Promise<
+  | { authorized: true; user: User; token: string }
+  | { authorized: false; response: NextResponse }
+> {
+  const flagKey = options?.flagKey ?? "success";
+  const extra = options?.extraErrorPayload ?? {};
+  const fail = (error: string, status: number) =>
+    NextResponse.json(
+      { [flagKey]: false, ...extra, error },
+      { status, headers: { "Cache-Control": "no-store" } }
+    );
+
+  const token = extractUserAuthToken(req);
+  if (!token) {
+    return {
+      authorized: false,
+      response: fail(
+        options?.missingMessage || "Akses ditolak: Sesi login tidak ditemukan.",
+        401
+      ),
+    };
+  }
+
+  const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(token);
+  if (authErr || !authData?.user) {
+    return {
+      authorized: false,
+      response: fail(
+        options?.invalidMessage || "Akses ditolak: Sesi login tidak sah atau kedaluwarsa.",
+        401
+      ),
+    };
+  }
+
+  if (isUserBanned(authData.user.banned_until)) {
+    return {
+      authorized: false,
+      response: fail(
+        options?.bannedMessage || "Akun Anda sedang diblokir oleh Administrator.",
+        403
+      ),
+    };
+  }
+
+  return { authorized: true, user: authData.user, token };
+}
+
+/**
+ * Verifies a user ID resolved from non-JWT auth (e.g. Telegram Mini App `initData`)
+ * is active and not banned.
+ */
+export async function requireActiveUserById(
+  userId: string
+): Promise<{ active: true; user: User } | { active: false; response: NextResponse }> {
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (error || !data?.user || isUserBanned(data.user.banned_until)) {
+    return {
+      active: false,
+      response: NextResponse.json(
+        { error: "Akun Anda sedang diblokir oleh Administrator." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+  return { active: true, user: data.user };
+}
 
 /**
  * Checks if a given email or profile has admin privileges.

@@ -2,6 +2,7 @@ import net from "net";
 import dns from "dns/promises";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { requireActiveUserAuth } from "@/lib/auth-helpers";
 import { checkRateLimit } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import {
@@ -233,18 +234,6 @@ async function lookupKnownLiveEmails(normalizedEmails: string[]): Promise<Set<st
   return known;
 }
 
-function extractBearerOrCookieToken(req: NextRequest): string | null {
-  const authHeader = req.headers.get("authorization");
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.slice(7).trim();
-  }
-  return (
-    req.cookies.get("sb-access-token")?.value ||
-    req.cookies.get("sb-auth-token")?.value ||
-    null
-  );
-}
-
 export async function POST(req: NextRequest) {
   const requestStart = Date.now();
 
@@ -268,30 +257,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = extractBearerOrCookieToken(req);
-    if (!token) {
-      return NextResponse.json(
-        { success: false, error: "Akses ditolak: Sesi login diperlukan untuk menggunakan Live Checker." },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-    const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(token);
-    if (authErr || !authData?.user) {
-      return NextResponse.json(
-        { success: false, error: "Akses ditolak: Sesi login tidak valid atau kedaluwarsa." },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    if (
-      authData.user.banned_until &&
-      new Date(authData.user.banned_until).getTime() > Date.now()
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Akun Anda sedang diblokir oleh Administrator." },
-        { status: 403, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    const auth = await requireActiveUserAuth(req, {
+      missingMessage: "Akses ditolak: Sesi login diperlukan untuk menggunakan Live Checker.",
+    });
+    if (!auth.authorized) return auth.response;
 
     // Enforce CMS feature flags (is_maintenance_mode & is_checker_active)
     try {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin, readServerEnv } from "@/lib/supabase/admin";
+import { readServerEnv } from "@/lib/supabase/admin";
+import { requireActiveUserAuth } from "@/lib/auth-helpers";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import { escapeMarkdown } from "@/lib/telegram";
@@ -84,37 +85,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 3. Require authenticated Supabase user session (prevents anonymous Telegram spam)
-  const authHeader = req.headers.get("authorization");
-  const token =
-    (authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : null) ||
-    req.cookies.get("sb-access-token")?.value ||
-    null;
-
-  if (!token) {
-    return NextResponse.json(
-      { ok: false, error: "Akses ditolak: Sesi autentikasi diperlukan." },
-      { status: 401 }
-    );
-  }
-
-  const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(token);
-  if (authErr || !authData?.user) {
-    return NextResponse.json(
-      { ok: false, error: "Akses ditolak: Sesi autentikasi tidak sah." },
-      { status: 401 }
-    );
-  }
-
-  if (
-    authData.user.banned_until &&
-    new Date(authData.user.banned_until).getTime() > Date.now()
-  ) {
-    return NextResponse.json(
-      { ok: false, error: "Akun Anda sedang diblokir oleh Administrator." },
-      { status: 403 }
-    );
-  }
+  // 3. Require active non-banned Supabase user session (prevents anonymous/banned Telegram spam)
+  const auth = await requireActiveUserAuth(req, {
+    flagKey: "ok",
+    missingMessage: "Akses ditolak: Sesi autentikasi diperlukan.",
+    invalidMessage: "Akses ditolak: Sesi autentikasi tidak sah.",
+  });
+  if (!auth.authorized) return auth.response;
+  const authData = { user: auth.user };
 
   // 4. Read secrets strictly from server environment (NEVER hardcoded)
   const botToken = readServerEnv("TELEGRAM_BOT_TOKEN");
