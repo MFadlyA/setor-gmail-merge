@@ -16,6 +16,7 @@ import { findProfileByChatId } from "./link";
 import { notifyUserDepositResult, notifyUserWithdrawalResult } from "./user-notify";
 
 const IN_FLIGHT_DISBURSE_GUARD_MS = 120_000;
+const TELEGRAM_BOT_MAX_APPROVE_IDR = 500_000;
 
 async function safeUpdateWdRow(
   id: string,
@@ -369,11 +370,11 @@ export async function adminBotUpdateDepositStatus(params: {
     html:
       canonicalStatus === "accepted"
         ? `✅ <b>Setoran Diterima!</b>\nGmail <code>${escapeHtml(
-            deposit.gmail
-          )}</code> diterima (+<b>${formatRupiah(rewardAmount)}</b> ke saldo user).`
+          deposit.gmail
+        )}</code> diterima (+<b>${formatRupiah(rewardAmount)}</b> ke saldo user).`
         : `❌ <b>Setoran Ditolak.</b>\nGmail <code>${escapeHtml(
-            deposit.gmail
-          )}</code> ditandai Ditolak &amp; user telah diberi tahu.`,
+          deposit.gmail
+        )}</code> ditandai Ditolak &amp; user telah diberi tahu.`,
   };
 }
 
@@ -528,6 +529,16 @@ export async function adminBotProcessWithdrawal(params: {
   }
 
   if (action === "approve") {
+    if (wdAmount > TELEGRAM_BOT_MAX_APPROVE_IDR) {
+      return {
+        ok: false,
+        html:
+          `🔒 <b>Batas Keamanan Bot Telegram</b>\n` +
+          `Penarikan di atas <b>${formatRupiah(TELEGRAM_BOT_MAX_APPROVE_IDR)}</b> ` +
+          `(${formatRupiah(wdAmount)}) wajib disetujui melalui Panel Web Admin (login Google OAuth).`,
+      };
+    }
+
     if (!isDanaConfigured()) {
       return {
         ok: false,
@@ -621,10 +632,10 @@ export async function adminBotProcessWithdrawal(params: {
         runInBackground(() =>
           sendAdminMessage(
             `🚨 <b>CRITICAL: Dana Cair via Bot tetapi Status DB Berubah</b>\n` +
-              `• WD ID: <code>${escapeHtml(withdrawalId)}</code>\n` +
-              `• Nominal: <b>${formatRupiah(netAmountToSend)}</b>\n` +
-              `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
-              `Segera periksa apakah WD terlanjur ditolak/di-refund paralel.`
+            `• WD ID: <code>${escapeHtml(withdrawalId)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(netAmountToSend)}</b>\n` +
+            `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+            `Segera periksa apakah WD terlanjur ditolak/di-refund paralel.`
           )
         );
         return {

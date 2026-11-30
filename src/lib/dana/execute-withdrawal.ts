@@ -11,6 +11,7 @@ import {
 } from "@/lib/security";
 
 const AUTO_DISBURSE_DAILY_CAP_IDR = 10_000;
+const AUTO_DISBURSE_GLOBAL_HOURLY_CAP_IDR = 250_000;
 const USER_WITHDRAWAL_COOLDOWN_SECONDS = 15;
 import { isDanaConfigured } from "@/lib/dana/client";
 import {
@@ -602,9 +603,9 @@ export async function executeUserWithdrawal(
         runInBackground(() =>
           sendAdminMessage(
             `🚨 <b>CRITICAL: Rollback Saldo Gagal Usai Insert WD Gagal</b>\n` +
-              `• User ID: <code>${escapeHtml(userId)}</code>\n` +
-              `• Nominal terpotong: <b>${formatRupiah(requestedAmount)}</b>\n` +
-              `Perlu verifikasi &amp; pengembalian saldo manual.`
+            `• User ID: <code>${escapeHtml(userId)}</code>\n` +
+            `• Nominal terpotong: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `Perlu verifikasi &amp; pengembalian saldo manual.`
           )
         );
       }
@@ -659,6 +660,89 @@ export async function executeUserWithdrawal(
         customerName: verifiedCustomerName,
       },
     });
+
+    return {
+      status: 200,
+      payload: {
+        success: true,
+        id: wdId,
+        status: "processing",
+        autoDisbursed: false,
+        requiresAdminApproval: true,
+        customerName: verifiedCustomerName,
+        netAmount: cleanNet,
+        taxFee: authoritativeTax,
+      },
+    };
+  }
+
+  // Global platform auto-disburse circuit breaker (limits blast radius of multi-account/Sybil drain)
+  const oneHourAgoIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const { data: recentGlobalAutoRows, error: globalAutoErr } = await supabaseAdmin
+    .from("withdrawals")
+    .select("amount")
+    .gte("created_at", oneHourAgoIso)
+    .lte("amount", AUTO_DISBURSE_MAX_AMOUNT)
+    .in("status", ["success", "processing"])
+    .neq("id", wdId);
+
+  const globalHourlyAutoSum = globalAutoErr
+    ? AUTO_DISBURSE_GLOBAL_HOURLY_CAP_IDR // fail-safe to manual queue if query fails
+    : (Array.isArray(recentGlobalAutoRows) ? recentGlobalAutoRows : []).reduce(
+        (acc, r) => acc + (Number(r.amount) || 0),
+        0
+      );
+
+  if (globalHourlyAutoSum + requestedAmount > AUTO_DISBURSE_GLOBAL_HOURLY_CAP_IDR) {
+    const updatedBreaker = await safeUpdateWithdrawal(
+      wdId,
+      {
+        dana_response_code: "CIRCUIT_BREAKER",
+        dana_response_message:
+          "Batas pencairan otomatis global per jam tercapai; dialihkan ke antrean persetujuan Admin",
+        updated_at: new Date().toISOString(),
+      },
+      "processing"
+    );
+    if (!updatedBreaker) {
+      console.warn("[AUTO_DISBURSE_CIRCUIT_BREAKER_UPDATE_FAILED]", { withdrawalId: wdId });
+    }
+
+    await supabaseAdmin.from("transactions").insert({
+      user_id: userId,
+      type: "withdrawal",
+      amount: requestedAmount,
+      title: "Penarikan Saldo DANA",
+      description: `DANA ${phoneCheck.cleaned} a/n ${verifiedCustomerName}`,
+      status: "pending",
+      reference_id: wdId,
+    });
+
+    await logAuditEvent({
+      event: "WITHDRAWAL_STATUS_CHANGE",
+      severity: "WARNING",
+      actorId: userId,
+      actorEmail: userEmail || null,
+      targetId: wdId,
+      ip: clientIp,
+      country,
+      userAgent,
+      details: {
+        action: "GLOBAL_AUTO_DISBURSE_CIRCUIT_BREAKER",
+        amount: requestedAmount,
+        globalHourlyAutoSum,
+        globalHourlyCap: AUTO_DISBURSE_GLOBAL_HOURLY_CAP_IDR,
+      },
+    });
+
+    runInBackground(() =>
+      sendAdminMessage(
+        `🚨 <b>CIRCUIT BREAKER AUTO-DISBURSE AKTIF</b>\n` +
+          `• Volume auto-disburse 1 jam terakhir: <b>${formatRupiah(globalHourlyAutoSum)}</b> (batas ${formatRupiah(AUTO_DISBURSE_GLOBAL_HOURLY_CAP_IDR)})\n` +
+          `• WD #<code>${escapeHtml(wdId.slice(0, 8))}</code> (${formatRupiah(requestedAmount)}) otomatis dialihkan ke antrean ACC Admin.\n` +
+          `Periksa anomali penarikan di panel Admin.`
+      )
+    );
 
     return {
       status: 200,
@@ -731,9 +815,9 @@ export async function executeUserWithdrawal(
     runInBackground(() =>
       sendAdminMessage(
         `🚨 <b>CRITICAL: Gagal Menyimpan Referensi Sebelum Auto-Disburse</b>\n` +
-          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
-          `Pencairan otomatis dibatalkan &amp; ditahan di antrean Admin demi keamanan.`
+        `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+        `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+        `Pencairan otomatis dibatalkan &amp; ditahan di antrean Admin demi keamanan.`
       )
     );
     await supabaseAdmin.from("transactions").insert({
@@ -798,10 +882,10 @@ export async function executeUserWithdrawal(
       runInBackground(() =>
         sendAdminMessage(
           `🚨 <b>CRITICAL: Auto-Disburse DANA Sukses Tetapi Update DB Gagal</b>\n` +
-            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-            `• Nominal: <b>${formatRupiah(requestedAmount)}</b> (net ${formatRupiah(cleanNet)})\n` +
-            `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
-            `Segera cek status baris WD di database agar tidak terjadi refund ganda.`
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b> (net ${formatRupiah(cleanNet)})\n` +
+          `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+          `Segera cek status baris WD di database agar tidak terjadi refund ganda.`
         )
       );
     }
@@ -881,9 +965,9 @@ export async function executeUserWithdrawal(
       runInBackground(() =>
         sendAdminMessage(
           `⚠️ <b>WARNING: Gagal Update Status MDA_INSUFFICIENT di DB</b>\n` +
-            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
-            `Cek manual baris WD agar tidak tertinggal dalam marker DISBURSING.`
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+          `Cek manual baris WD agar tidak tertinggal dalam marker DISBURSING.`
         )
       );
     }
@@ -934,10 +1018,10 @@ export async function executeUserWithdrawal(
       runInBackground(() =>
         sendAdminMessage(
           `🚨 <b>CRITICAL: Gagal Menyimpan Status PENDING_RECONCILE ke DB</b>\n` +
-            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-            `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
-            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
-            `Segera jalankan rekonsiliasi DANA manual untuk WD ini.`
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+          `Segera jalankan rekonsiliasi DANA manual untuk WD ini.`
         )
       );
     }
@@ -1033,11 +1117,11 @@ export async function executeUserWithdrawal(
       runInBackground(() =>
         sendAdminMessage(
           `🚨 <b>CRITICAL: Disburse Gagal &amp; Refund Gagal (Status Ditahan)</b>\n` +
-            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-            `• User ID: <code>${escapeHtml(userId)}</code>\n` +
-            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
-            `• Kode DANA: <code>${escapeHtml(disburseRes.responseCode)}</code>\n` +
-            `Status WD DITAHAN di <code>processing</code> (bukan rejected) agar saldo tidak hilang permanen. Segera pulihkan/rekonsiliasi.`
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• User ID: <code>${escapeHtml(userId)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+          `• Kode DANA: <code>${escapeHtml(disburseRes.responseCode)}</code>\n` +
+          `Status WD DITAHAN di <code>processing</code> (bukan rejected) agar saldo tidak hilang permanen. Segera pulihkan/rekonsiliasi.`
         )
       );
 
@@ -1075,9 +1159,9 @@ export async function executeUserWithdrawal(
       runInBackground(() =>
         sendAdminMessage(
           `🚨 <b>CRITICAL: Refund Sukses Tetapi Update Status ke Rejected Gagal</b>\n` +
-            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
-            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
-            `Segera cek baris WD agar status sinkron dengan refund yang sudah masuk.`
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+          `Segera cek baris WD agar status sinkron dengan refund yang sudah masuk.`
         )
       );
     }
