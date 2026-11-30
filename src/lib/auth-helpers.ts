@@ -15,90 +15,110 @@ export async function verifyIsAdmin(
   userId?: string | null,
   email?: string | null
 ): Promise<{ isAdmin: boolean; profile?: any }> {
-  if (!userId && !email) {
+  if (!userId) {
     return { isAdmin: false };
   }
 
   const adminEmails = getAdminEmails();
-  let userEmail = email ? email.toLowerCase().trim() : null;
 
-  // If email is not passed directly, look up from auth.users or profiles
-  if (!userEmail && userId) {
-    try {
-      const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
-      if (authUser?.user?.email) {
-        userEmail = authUser.user.email.toLowerCase().trim();
-      }
-    } catch (e) {
-      console.warn("Could not lookup user email by ID:", e);
+  // Always fetch authoritative user record from Supabase Auth to verify email,
+  // confirmation state, ban status, and Google OAuth identity (blocks direct Supabase email signup bypass)
+  let authUser: any = null;
+  try {
+    const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+    if (error || !data?.user) {
+      return { isAdmin: false };
     }
+    authUser = data.user;
+  } catch (e) {
+    console.warn("Could not lookup auth user in verifyIsAdmin:", e);
+    return { isAdmin: false };
   }
 
-  // Strict check: Must match the admin email list
+  const userEmail = (authUser.email || email || "").toLowerCase().trim();
   if (!userEmail || !adminEmails.includes(userEmail)) {
     return { isAdmin: false };
   }
 
-  // User is verified admin by email!
+  if (authUser.banned_until && new Date(authUser.banned_until).getTime() > Date.now()) {
+    return { isAdmin: false };
+  }
+
+  if (!authUser.email_confirmed_at) {
+    return { isAdmin: false };
+  }
+
+  const providers: string[] = Array.isArray(authUser.app_metadata?.providers)
+    ? authUser.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
+    : [];
+  const primaryProvider = String(authUser.app_metadata?.provider || "").toLowerCase();
+  const hasGoogleIdentity =
+    primaryProvider === "google" ||
+    providers.includes("google") ||
+    (Array.isArray(authUser.identities) &&
+      authUser.identities.some((id: any) => String(id?.provider || "").toLowerCase() === "google"));
+
+  if (!hasGoogleIdentity) {
+    return { isAdmin: false };
+  }
+
+  // User is verified Google-authenticated admin!
   // Now ensure profile exists and has Admin role in database
   let profileData: any = null;
-  if (userId) {
-    try {
-      const { data: existingProfile } = await supabaseAdmin
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .maybeSingle();
+  try {
+    const { data: existingProfile } = await supabaseAdmin
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .maybeSingle();
 
-      const { data: authUserData } = await supabaseAdmin.auth.admin.getUserById(userId);
-      const authMeta = authUserData?.user?.user_metadata;
-      const detectedAvatar = authMeta?.avatar_url || authMeta?.picture || null;
+    const authMeta = authUser.user_metadata;
+    const detectedAvatar = authMeta?.avatar_url || authMeta?.picture || null;
 
-      if (existingProfile) {
-        profileData = {
-          ...existingProfile,
-          avatar_url: existingProfile.avatar_url || detectedAvatar,
-        };
+    if (existingProfile) {
+      profileData = {
+        ...existingProfile,
+        avatar_url: existingProfile.avatar_url || detectedAvatar,
+      };
 
-        const updates: any = {};
-        if (existingProfile.role !== "Admin") {
-          updates.role = "Admin";
-          profileData.role = "Admin";
-        }
-        if (!existingProfile.avatar_url && detectedAvatar) {
-          updates.avatar_url = detectedAvatar;
-        }
-        if (Object.keys(updates).length > 0) {
-          updates.updated_at = new Date().toISOString();
-          await supabaseAdmin
-            .from("profiles")
-            .update(updates)
-            .eq("id", userId);
-        }
-      } else {
-        // Auto-create profile with Admin role
-        const { data: newProfile } = await supabaseAdmin
-          .from("profiles")
-          .insert({
-            id: userId,
-            email: userEmail,
-            name: authMeta?.full_name || authMeta?.name || "Komang Abiw (Admin)",
-            role: "Admin",
-            avatar_url: detectedAvatar,
-          })
-          .select()
-          .maybeSingle();
-        profileData = newProfile;
+      const updates: any = {};
+      if (existingProfile.role !== "Admin") {
+        updates.role = "Admin";
+        profileData.role = "Admin";
       }
-    } catch (dbErr) {
-      console.warn("Profile sync error in verifyIsAdmin:", dbErr);
+      if (!existingProfile.avatar_url && detectedAvatar) {
+        updates.avatar_url = detectedAvatar;
+      }
+      if (Object.keys(updates).length > 0) {
+        updates.updated_at = new Date().toISOString();
+        await supabaseAdmin
+          .from("profiles")
+          .update(updates)
+          .eq("id", userId);
+      }
+    } else {
+      // Auto-create profile with Admin role
+      const { data: newProfile } = await supabaseAdmin
+        .from("profiles")
+        .insert({
+          id: userId,
+          email: userEmail,
+          name: authMeta?.full_name || authMeta?.name || "Komang Abiw (Admin)",
+          role: "Admin",
+          avatar_url: detectedAvatar,
+        })
+        .select()
+        .maybeSingle();
+      profileData = newProfile;
     }
+  } catch (dbErr) {
+    console.warn("Profile sync error in verifyIsAdmin:", dbErr);
   }
 
   return {
     isAdmin: true,
     profile: profileData || {
-      id: userId || "",
+      id: userId,
       name: "Komang Abiw",
       email: userEmail,
       role: "Admin",

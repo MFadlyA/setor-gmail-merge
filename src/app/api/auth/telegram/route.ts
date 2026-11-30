@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readServerEnv } from "@/lib/supabase/admin";
+import { readServerEnv, supabaseAdmin } from "@/lib/supabase/admin";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { validateCsrf } from "@/lib/security/csrf";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
 import {
@@ -13,6 +14,59 @@ import { runInBackground, sendBotMessage } from "@/lib/telegram-bot/api";
 import { escapeHtml } from "@/lib/telegram-bot/format";
 
 export const dynamic = "force-dynamic";
+
+const REPLAY_TTL_MS = 6 * 60_000;
+const usedTelegramAuthHashes = new Map<string, number>();
+
+async function claimTelegramAuthHashOnce(hash: string): Promise<boolean> {
+  const cleanHash = hash.trim().toLowerCase();
+  if (!cleanHash) return false;
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAtIso = new Date(nowMs + REPLAY_TTL_MS).toISOString();
+
+  // Prune in-memory map
+  if (usedTelegramAuthHashes.size > 1000) {
+    for (const [k, exp] of usedTelegramAuthHashes.entries()) {
+      if (exp <= nowMs) usedTelegramAuthHashes.delete(k);
+    }
+  }
+  const existingMemExp = usedTelegramAuthHashes.get(cleanHash);
+  if (existingMemExp && existingMemExp > nowMs) {
+    return false;
+  }
+
+  // Cross-isolate atomic replay lock using `telegram_bot_sessions` primary key
+  const replayKey = `tg_auth_hash:${cleanHash}`;
+  try {
+    await supabaseAdmin
+      .from("telegram_bot_sessions")
+      .delete()
+      .like("chat_id", "tg_auth_hash:%")
+      .lt("expires_at", nowIso);
+
+    const { error } = await supabaseAdmin.from("telegram_bot_sessions").insert({
+      chat_id: replayKey,
+      state: { mode: "auth_replay" },
+      expires_at: expiresAtIso,
+      updated_at: nowIso,
+    });
+
+    if (error) {
+      if (error.code === "23505") {
+        usedTelegramAuthHashes.set(cleanHash, nowMs + REPLAY_TTL_MS);
+        return false;
+      }
+      // If table unavailable, fall through to in-memory tracking below
+    }
+  } catch {
+    // Fallback to in-memory tracking
+  }
+
+  usedTelegramAuthHashes.set(cleanHash, nowMs + REPLAY_TTL_MS);
+  return true;
+}
 
 async function processTelegramAuth(
   req: NextRequest,
@@ -56,12 +110,50 @@ async function processTelegramAuth(
     return fail(verified.error || "Autentikasi Telegram tidak valid.", 401);
   }
 
+  // Prevent replay of captured Telegram Login Widget callback URLs within the 5-minute auth_date window
+  const rawHash = typeof rawFields.hash === "string" ? rawFields.hash : "";
+  const claimedHash = await claimTelegramAuthHashOnce(rawHash);
+  if (!claimedHash) {
+    await logAuditEvent({
+      event: "AUTH_FAILED",
+      severity: "WARNING",
+      ip: clientIp,
+      country,
+      userAgent,
+      details: {
+        provider: "telegram",
+        telegramId: verified.identity.id,
+        reason: "Replayed Telegram login hash",
+      },
+    });
+    return fail("Tautan autentikasi Telegram sudah digunakan. Silakan login ulang.", 401);
+  }
+
   const provisioned = await findOrCreateTelegramSupabaseUser(verified.identity);
   if (!provisioned.ok || !provisioned.userId || !provisioned.email) {
     return fail(
       provisioned.error || "Gagal menyiapkan akun masuk Telegram.",
       provisioned.status || 500
     );
+  }
+
+  // Policy parity with `/api/auth/email`: administrator accounts MUST log in via Google OAuth only
+  if (isKnownAdminEmail(provisioned.email)) {
+    await logAuditEvent({
+      event: "AUTH_FAILED",
+      severity: "WARNING",
+      actorId: provisioned.userId,
+      actorEmail: provisioned.email,
+      ip: clientIp,
+      country,
+      userAgent,
+      details: {
+        provider: "telegram",
+        telegramId: verified.identity.id,
+        reason: "Admin login via Telegram blocked (Google OAuth required)",
+      },
+    });
+    return fail("Akun administrator wajib masuk melalui Google.", 403);
   }
 
   const session = await issueSupabaseSessionForEmail(provisioned.email);
@@ -119,37 +211,18 @@ async function processTelegramAuth(
   const callbackUrl = `/auth/callback#${hashParams.toString()}`;
 
   if (mode === "redirect") {
-    const res = NextResponse.redirect(`${origin}${callbackUrl}`);
-    if (isKnownAdminEmail(provisioned.email)) {
-      res.cookies.set("sb-access-token", session.accessToken, {
-        httpOnly: true,
-        secure: origin.startsWith("https://"),
-        sameSite: "lax",
-        path: "/",
-        maxAge: 3600,
-      });
-    }
-    return res;
+    return NextResponse.redirect(`${origin}${callbackUrl}`);
   }
 
-  const res = NextResponse.json({
-    success: true,
-    redirectUrl: callbackUrl,
-    access_token: session.accessToken,
-    refresh_token: session.refreshToken,
-  });
-
-  if (isKnownAdminEmail(provisioned.email)) {
-    res.cookies.set("sb-access-token", session.accessToken, {
-      httpOnly: true,
-      secure: origin.startsWith("https://"),
-      sameSite: "lax",
-      path: "/",
-      maxAge: 3600,
-    });
-  }
-
-  return res;
+  return NextResponse.json(
+    {
+      success: true,
+      redirectUrl: callbackUrl,
+      access_token: session.accessToken,
+      refresh_token: session.refreshToken,
+    },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
 }
 
 export async function GET(req: NextRequest) {
@@ -164,6 +237,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const csrf = validateCsrf(req);
+  if (!csrf.valid) {
+    return NextResponse.json(
+      { success: false, error: "Validasi keamanan permintaan gagal." },
+      { status: 403 }
+    );
+  }
+
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object") {
     return NextResponse.json(
