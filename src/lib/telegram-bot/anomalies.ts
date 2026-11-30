@@ -212,7 +212,7 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
     loadSiteConfigForBot(),
     supabaseAdmin
       .from("deposits")
-      .select("user_id, normalized_gmail, category_id, password, totp_secret, contact_info, created_at")
+      .select("id, user_id, normalized_gmail, category_id, contact_info, created_at")
       .gte("created_at", sevenDaysAgoIso)
       .order("created_at", { ascending: false })
       .limit(2000),
@@ -244,6 +244,38 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
 
   // Analyze recent deposits (Password reuse, Contact reuse, TOTP reuse, >5 accounts/hour)
   if (!recentDepsRes.error && recentDepsRes.data) {
+    const credMap = new Map<string, { password: string | null; totp_secret: string | null }>();
+    const depositIds = recentDepsRes.data
+      .map((d) => String(d.id || ""))
+      .filter((id) => Boolean(id));
+
+    if (depositIds.length > 0) {
+      const idChunks: string[][] = [];
+      for (let i = 0; i < depositIds.length; i += 200) {
+        idChunks.push(depositIds.slice(i, i + 200));
+      }
+
+      const credResults = await Promise.all(
+        idChunks.map((chunk) =>
+          supabaseAdmin
+            .from("deposit_credentials")
+            .select("deposit_id, password, totp_secret")
+            .in("deposit_id", chunk)
+        )
+      );
+
+      for (const res of credResults) {
+        if (res.error || !res.data) continue;
+        for (const c of res.data) {
+          if (!c?.deposit_id) continue;
+          credMap.set(String(c.deposit_id), {
+            password: typeof c.password === "string" ? c.password : null,
+            totp_secret: typeof c.totp_secret === "string" ? c.totp_secret : null,
+          });
+        }
+      }
+    }
+
     const pwdGroups = new Map<string, Set<string>>();
     const totpGroups = new Map<string, Set<string>>();
     const contactUsers = new Map<string, { raw: string; users: Set<string>; gmails: Set<string> }>();
@@ -251,12 +283,13 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
     const oneHourCutoffMs = Date.parse(oneHourAgoIso);
 
     for (const d of recentDepsRes.data) {
+      const cred = credMap.get(String(d.id || ""));
       const normGmail = String(d.normalized_gmail || "").toLowerCase().trim();
       const userId = String(d.user_id || "");
       const cat = String(d.category_id || "good").toLowerCase();
 
       // 1. Custom password shared across >= 3 distinct Gmail accounts (never store raw password in findings!)
-      const rawPass = typeof d.password === "string" ? d.password.trim() : "";
+      const rawPass = typeof cred?.password === "string" ? cred.password.trim() : "";
       if (
         rawPass &&
         normGmail &&
@@ -283,7 +316,10 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
       }
 
       // 3. Same TOTP secret across >= 2 distinct Gmail accounts (never store raw secret!)
-      const rawTotp = typeof d.totp_secret === "string" ? d.totp_secret.replace(/\s+/g, "").toUpperCase() : "";
+      const rawTotp =
+        typeof cred?.totp_secret === "string"
+          ? cred.totp_secret.replace(/\s+/g, "").toUpperCase()
+          : "";
       if (rawTotp && normGmail) {
         const totpDigest = shortSha256(`totp:${rawTotp}`);
         const set = totpGroups.get(totpDigest) || new Set<string>();
