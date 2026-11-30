@@ -38,6 +38,7 @@ import { getCurrentAuthUser, insertUserDeposits } from "@/lib/supabase";
 import { secureRandomInt, isValidStrictGmail } from "@/lib/security";
 import { useUserProfile } from "@/context/user-profile-context";
 import { type TotpAccount, isValidBase32Secret } from "@/lib/totp";
+import type { PublicActiveEmailRequest } from "@/lib/email-requests";
 
 const TOTP_STORAGE_KEY = "setorgmail_totp_accounts_v2";
 
@@ -188,6 +189,22 @@ export function SetorView() {
   const [submittedSet, setSubmittedSet] = React.useState<Set<string>>(() => new Set());
   const [checkStatusMap, setCheckStatusMap] = React.useState<Record<string, "LIVE" | "UNREGISTERED">>({});
   const [totpAccounts, setTotpAccounts] = React.useState<TotpAccount[]>([]);
+  const [activeEmailRequests, setActiveEmailRequests] = React.useState<PublicActiveEmailRequest[]>([]);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/email-requests", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && json?.success && Array.isArray(json.requests)) {
+          setActiveEmailRequests(json.requests);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const totpByEmail = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -725,8 +742,19 @@ export function SetorView() {
   const rawLiveCount = liveCheckedResults.length;
   const isSetorServiceActive = siteConfig?.is_setor_active !== false;
   const isCheckerServiceActive = siteConfig?.is_checker_active !== false;
-  const freshPrice = siteConfig?.price_per_gmail || 1500;
-  const oldEmailPrice = siteConfig?.price_bebas ?? 1000;
+  const freshActiveRequest = React.useMemo(
+    () => activeEmailRequests.find((r) => r.category_id === "good" && r.remaining > 0) || null,
+    [activeEmailRequests]
+  );
+  const oldActiveRequest = React.useMemo(
+    () => activeEmailRequests.find((r) => r.category_id === "bebas" && r.remaining > 0) || null,
+    [activeEmailRequests]
+  );
+  const activeRequestForMode = depositMode === "fresh" ? freshActiveRequest : oldActiveRequest;
+  const baseFreshPrice = siteConfig?.price_per_gmail || 1500;
+  const baseOldPrice = siteConfig?.price_bebas ?? 1000;
+  const freshPrice = freshActiveRequest ? freshActiveRequest.price_per_account : baseFreshPrice;
+  const oldEmailPrice = oldActiveRequest ? oldActiveRequest.price_per_account : baseOldPrice;
   const pricePerGmail = depositMode === "fresh" ? freshPrice : oldEmailPrice;
   const calculatedEarnings = liveCount * pricePerGmail;
 
@@ -1010,6 +1038,70 @@ export function SetorView() {
               </button>
               </div>
             </div>
+
+            {/* Banner Request Email Aktif (Harga Khusus & Sisa Kuota) */}
+            {activeRequestForMode && (
+              <div className="rounded-2xl border border-emerald-400/35 bg-gradient-to-r from-emerald-950/55 via-sky-950/40 to-emerald-950/50 p-3.5 sm:p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wider text-emerald-300">
+                      <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Request Aktif
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold text-white">
+                      {activeRequestForMode.category_label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {(depositMode === "fresh" ? baseFreshPrice : baseOldPrice) !==
+                      activeRequestForMode.price_per_account && (
+                      <span className="text-[0.7rem] text-zinc-400 line-through tabular-nums">
+                        {formatIDR(depositMode === "fresh" ? baseFreshPrice : baseOldPrice)}
+                      </span>
+                    )}
+                    <span className="rounded-full bg-emerald-500/20 border border-emerald-400/45 px-2.5 py-0.5 text-xs font-black text-emerald-200 tabular-nums">
+                      {formatIDR(activeRequestForMode.price_per_account)} / akun
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 space-y-1">
+                  <div className="flex items-center justify-between text-[0.7rem] text-zinc-300">
+                    <span>
+                      Kuota tersisa:{" "}
+                      <strong className="text-white tabular-nums">
+                        {activeRequestForMode.remaining}
+                      </strong>{" "}
+                      dari {activeRequestForMode.quantity} akun
+                    </span>
+                    <span className="text-emerald-300 font-bold tabular-nums">
+                      {activeRequestForMode.fulfilled_count}/{activeRequestForMode.quantity} terpenuhi
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-black/50 overflow-hidden border border-white/10">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-400 to-sky-400 transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (activeRequestForMode.fulfilled_count /
+                              Math.max(1, activeRequestForMode.quantity)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {activeRequestForMode.note && (
+                  <p className="mt-2 text-[0.72rem] text-emerald-100/90 leading-relaxed">
+                    {activeRequestForMode.note}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Bagian 1: Rules Setoran Compact */}
             <div>

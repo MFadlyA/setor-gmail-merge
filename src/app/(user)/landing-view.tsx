@@ -8,6 +8,7 @@ import { PlayCircle, X, Sparkles, Copy, Send, Wallet, ArrowRight } from "lucide-
 import { useUserProfile } from "@/context/user-profile-context";
 import { checkIsAdminSession } from "@/lib/supabase/session-bridge";
 import { formatIDR } from "@/lib/utils";
+import type { PublicActiveEmailRequest } from "@/lib/email-requests";
 
 interface LandingViewProps {
   onAuthSuccess?: () => void;
@@ -28,6 +29,22 @@ export function LandingView({
   });
 
   const [isTutorialOpen, setIsTutorialOpen] = React.useState(false);
+  const [activeEmailRequests, setActiveEmailRequests] = React.useState<PublicActiveEmailRequest[]>([]);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/email-requests", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && json?.success && Array.isArray(json.requests)) {
+          setActiveEmailRequests(json.requests);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const pricePerGmail = siteConfig?.price_per_gmail || 1500;
   const activeWalletNames = React.useMemo(() => {
     const names: string[] = [];
@@ -57,6 +74,97 @@ export function LandingView({
         craftedByText="Winter"
         siteConfig={siteConfig}
       />
+
+      {/* Seksi Sedang Dibutuhkan (Active Request Email) */}
+      {activeEmailRequests.length > 0 && (
+        <section
+          aria-label="Sedang Dibutuhkan"
+          className="relative z-20 mx-auto max-w-6xl px-4 sm:px-8 pb-16 pt-4"
+        >
+          <div className="rounded-3xl border border-emerald-400/25 bg-gradient-to-br from-[#0c141d] via-[#0b1019] to-[#08131a] p-5 sm:p-7 shadow-[0_20px_50px_-15px_rgba(16,185,129,0.2)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Sedang Dibutuhkan
+                </span>
+                <h2 className="mt-2 text-lg sm:text-2xl font-black tracking-tight text-white">
+                  Permintaan Akun Gmail Aktif
+                </h2>
+                <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+                  Setor sekarang dan dapatkan harga khusus selama kuota masih tersedia.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openAuth("register")}
+                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-emerald-500 to-sky-500 px-5 py-2.5 text-xs sm:text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 hover:brightness-110 transition cursor-pointer"
+              >
+                <span>Setor Sekarang</span>
+                <ArrowRight className="size-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {activeEmailRequests.map((reqItem) => {
+                const pct = Math.min(
+                  100,
+                  Math.round(
+                    (reqItem.fulfilled_count / Math.max(1, reqItem.quantity)) * 100
+                  )
+                );
+                return (
+                  <div
+                    key={reqItem.id}
+                    className="rounded-2xl border border-white/10 bg-black/40 p-4 sm:p-5 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="inline-block rounded-lg bg-sky-500/15 border border-sky-400/30 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
+                          {reqItem.category_label}
+                        </span>
+                        <p className="mt-2 text-xl sm:text-2xl font-black text-emerald-300 tabular-nums">
+                          {formatIDR(reqItem.price_per_account)}
+                          <span className="text-xs font-semibold text-zinc-400 ml-1">
+                            / akun
+                          </span>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[11px] text-zinc-400 block">Sisa Kuota</span>
+                        <span className="text-base font-extrabold text-white tabular-nums">
+                          {reqItem.remaining} akun
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
+                        <span>
+                          Terpenuhi {reqItem.fulfilled_count} / {reqItem.quantity}
+                        </span>
+                        <span className="text-emerald-300 font-bold">{pct}%</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-zinc-900 overflow-hidden border border-white/10">
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-400 to-sky-400 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {reqItem.note && (
+                      <p className="text-xs text-zinc-300 bg-white/[0.03] rounded-xl px-3 py-2 border border-white/5">
+                        {reqItem.note}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* POPUP MODAL: Masuk & Daftar Akun */}
       <Modal
