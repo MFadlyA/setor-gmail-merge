@@ -178,7 +178,7 @@ export default function TransactionsPage() {
   };
 
   const isPendingTx = (s?: string) =>
-    ["pending", "diproses"].includes((s || "").toLowerCase());
+    ["pending", "processing"].includes((s || "").toLowerCase());
 
   const pendingCount = transactions.filter((t) => isPendingTx(t.status)).length;
 

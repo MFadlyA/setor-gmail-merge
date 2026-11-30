@@ -142,7 +142,7 @@ export async function buildDaySummary(range: {
         supabaseAdmin
           .from("withdrawals")
           .select("net_amount")
-          .eq("status", "berhasil")
+          .eq("status", "success")
           .gte("processed_at", range.startIso)
           .lt("processed_at", range.endIso)
           .limit(5000),
@@ -153,7 +153,7 @@ export async function buildDaySummary(range: {
         const { count, error } = await supabaseAdmin
           .from("withdrawals")
           .select("id", { count: "exact", head: true })
-          .eq("status", "ditolak")
+          .eq("status", "rejected")
           .gte("updated_at", range.startIso)
           .lt("updated_at", range.endIso);
         return error ? 0 : count ?? 0;
@@ -176,7 +176,7 @@ export async function buildDaySummary(range: {
         const { count, error } = await supabaseAdmin
           .from("withdrawals")
           .select("id", { count: "exact", head: true })
-          .eq("status", "diproses");
+          .eq("status", "processing");
         return error ? 0 : count ?? 0;
       } catch {
         return 0;
@@ -246,12 +246,12 @@ export async function buildAdminSaldoText(): Promise<string> {
   for (const w of wds) {
     wdInTotal += Number(w.amount) || 0;
     const st = String(w.status || "").toLowerCase();
-    if (st === "berhasil") {
+    if (st === "success") {
       paidCount++;
       paidNetTotal += Number(w.net_amount) || 0;
-    } else if (st === "diproses") {
+    } else if (st === "processing" || st === "pending") {
       processingCount++;
-    } else if (st === "ditolak") {
+    } else if (st === "rejected" || st === "failed") {
       rejectedCount++;
     }
   }
@@ -351,7 +351,7 @@ export async function buildAdminAntreanText(): Promise<string> {
         const { count, error } = await supabaseAdmin
           .from("withdrawals")
           .select("id", { count: "exact", head: true })
-          .eq("status", "diproses");
+          .eq("status", "processing");
         return error ? 0 : count ?? 0;
       } catch {
         return 0;
@@ -362,7 +362,7 @@ export async function buildAdminAntreanText(): Promise<string> {
         const { count, error } = await supabaseAdmin
           .from("withdrawals")
           .select("id", { count: "exact", head: true })
-          .eq("status", "diproses")
+          .eq("status", "processing")
           .gt("amount", AUTO_DISBURSE_MAX_AMOUNT);
         return error ? 0 : count ?? 0;
       } catch {
@@ -425,7 +425,7 @@ export async function buildAdminPendingWdInteractive(): Promise<{
         const { count, error } = await supabaseAdmin
           .from("withdrawals")
           .select("id", { count: "exact", head: true })
-          .eq("status", "diproses");
+          .eq("status", "processing");
         return error ? 0 : count ?? 0;
       } catch {
         return 0;
@@ -434,7 +434,7 @@ export async function buildAdminPendingWdInteractive(): Promise<{
     supabaseAdmin
       .from("withdrawals")
       .select("id, amount, net_amount, tax_fee, account_number, account_name, dana_response_code, created_at")
-      .eq("status", "diproses")
+      .eq("status", "processing")
       .order("created_at", { ascending: true })
       .limit(10),
   ]);
@@ -493,9 +493,9 @@ export async function buildAdminPendingWdText(): Promise<string> {
 
 function getWdStatusBadge(status: unknown, amount: number): string {
   const st = String(status || "").toLowerCase();
-  if (st === "berhasil") return "✅ Cair otomatis";
-  if (st === "ditolak") return "❌ Ditolak/gagal";
-  if (st === "diproses" && amount > AUTO_DISBURSE_MAX_AMOUNT) return "⏳ Butuh ACC admin";
+  if (st === "success") return "✅ Cair otomatis";
+  if (st === "rejected" || st === "failed") return "❌ Ditolak/gagal";
+  if ((st === "processing" || st === "pending") && amount > AUTO_DISBURSE_MAX_AMOUNT) return "⏳ Butuh ACC admin";
   return "⏳ Diproses";
 }
 
@@ -580,7 +580,7 @@ export async function runTelegramCronTasksSafe(): Promise<void> {
           const amt = Number(w.amount) || 0;
           const badge = getWdStatusBadge(w.status, amt);
           const shortId = escapeHtml(String(w.id).slice(0, 8));
-          const isPendingWd = String(w.status || "").toLowerCase() === "diproses";
+          const isPendingWd = ["processing", "pending"].includes(String(w.status || "").toLowerCase());
           await sendAdminMessage(
             `🏧 <b>WD baru</b> ${formatRupiah(amt)} ke DANA ${escapeHtml(
               maskPhone(w.account_number)
@@ -594,7 +594,7 @@ export async function runTelegramCronTasksSafe(): Promise<void> {
         for (const w of wds) {
           const amt = Number(w.amount) || 0;
           totalAmt += amt;
-          if (String(w.status || "").toLowerCase() === "diproses" && amt > AUTO_DISBURSE_MAX_AMOUNT) {
+          if (["processing", "pending"].includes(String(w.status || "").toLowerCase()) && amt > AUTO_DISBURSE_MAX_AMOUNT) {
             needAccCount += 1;
           }
         }

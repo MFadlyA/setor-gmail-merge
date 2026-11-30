@@ -219,7 +219,7 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
     supabaseAdmin
       .from("withdrawals")
       .select("id, amount, dana_response_code, dana_reference_no, created_at")
-      .eq("status", "diproses")
+      .eq("status", "processing")
       .is("dana_reference_no", null)
       .lte("created_at", thirtyMinAgoIso)
       .order("created_at", { ascending: true })

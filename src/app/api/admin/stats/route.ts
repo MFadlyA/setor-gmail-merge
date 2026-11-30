@@ -171,7 +171,7 @@ export async function GET(req: NextRequest) {
 
     // Withdrawal metrics sesuai timeframe
     const successWithdrawals = filteredWithdrawals.filter((w) =>
-      ["success", "berhasil"].includes((w.status || "").toLowerCase())
+      (w.status || "").toLowerCase() === "success"
     );
     let totalWithdrawnInPeriod = 0;
     successWithdrawals.forEach((w) => {
@@ -271,7 +271,7 @@ export async function GET(req: NextRequest) {
     let pendingWithdrawals = 0;
     let pendingWithdrawalsAmount = 0;
     (withdrawals || []).forEach((w) => {
-      if (["pending", "diproses"].includes((w.status || "").toLowerCase())) {
+      if (["pending", "processing"].includes((w.status || "").toLowerCase())) {
         pendingWithdrawals++;
         pendingWithdrawalsAmount += Number(w.amount) || 0;
       }
@@ -478,7 +478,7 @@ export async function GET(req: NextRequest) {
 
     // Recent withdrawals needing review (expanded to 25 so all pending manual ACC items show cleanly)
     const pendingWithdrawalsList = (withdrawals || [])
-      .filter((w) => ["pending", "diproses"].includes((w.status || "").toLowerCase()))
+      .filter((w) => ["pending", "processing"].includes((w.status || "").toLowerCase()))
       .slice(0, 25)
       .map((w) => ({
         ...w,

@@ -45,9 +45,11 @@ const withdrawalMeta: Record<
   WithdrawalStatus,
   { label: string; tone: "success" | "warning" | "info" | "danger" }
 > = {
-  berhasil: { label: "BERHASIL", tone: "success" },
-  diproses: { label: "DIPROSES", tone: "info" },
-  ditolak: { label: "DITOLAK", tone: "danger" },
+  pending: { label: "MENUNGGU", tone: "info" },
+  processing: { label: "DIPROSES", tone: "info" },
+  success: { label: "BERHASIL", tone: "success" },
+  rejected: { label: "DITOLAK", tone: "danger" },
+  failed: { label: "GAGAL", tone: "danger" },
 };
 
 const transactionIcons: Record<TransactionRecord["type"], LucideIcon> = {

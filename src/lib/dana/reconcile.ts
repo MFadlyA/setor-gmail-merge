@@ -88,7 +88,7 @@ export async function runDanaReconciliation(options?: {
     : await supabaseAdmin
         .from("withdrawals")
         .select("*")
-        .eq("status", "diproses")
+        .eq("status", "processing")
         .not("dana_partner_reference_no", "is", null)
         .order("created_at", { ascending: true })
         .limit(batchLimit);
@@ -114,7 +114,7 @@ export async function runDanaReconciliation(options?: {
 
   const rows = (candidates || []).filter(
     (r: Record<string, unknown>) =>
-      ["diproses", "pending"].includes(String(r.status || "").toLowerCase()) &&
+      ["processing", "pending"].includes(String(r.status || "").toLowerCase()) &&
       typeof r.dana_partner_reference_no === "string" &&
       r.dana_partner_reference_no.trim().length > 0 &&
       // Skip rows still in the middle of an active HTTP disbursement (< 20s old with DISBURSING marker)
@@ -156,7 +156,7 @@ export async function runDanaReconciliation(options?: {
       const { data: updated } = await supabaseAdmin
         .from("withdrawals")
         .update({
-          status: "berhasil",
+          status: "success",
           processed_at: nowIso,
           updated_at: nowIso,
           dana_reference_no: statusRes.originalReferenceNo || prevRefNo || null,
@@ -193,7 +193,7 @@ export async function runDanaReconciliation(options?: {
       const { data: updated } = await supabaseAdmin
         .from("withdrawals")
         .update({
-          status: "ditolak",
+          status: "rejected",
           updated_at: nowIso,
           dana_response_code: `STATUS_${statusRes.latestTransactionStatus}`,
           dana_response_message: statusRes.transactionStatusDesc || "Failed/Cancelled di DANA",
@@ -232,7 +232,7 @@ export async function runDanaReconciliation(options?: {
         refundedCount++;
       }
     } else {
-      // PENDING (01/02/03), NOT_FOUND (07), or ERROR -> hold funds in `diproses`
+      // PENDING (01/02/03), NOT_FOUND (07), or ERROR -> hold funds in `processing`
       await supabaseAdmin
         .from("withdrawals")
         .update({

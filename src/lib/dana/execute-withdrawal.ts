@@ -195,7 +195,7 @@ export async function executeUserWithdrawal(
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .gte("created_at", startOfWibDayIso)
-    .not("status", "in", '("ditolak","rejected","failed")');
+    .not("status", "in", '("rejected","failed")');
 
   if (typeof dailyCount === "number" && dailyCount >= authoritativeMaxWithdrawalsPerDay) {
     return {
@@ -357,7 +357,7 @@ export async function executeUserWithdrawal(
     method: "DANA",
     account_number: phoneCheck.cleaned,
     account_name: verifiedCustomerName,
-    status: "diproses",
+    status: "processing",
     dana_response_code: isAutoDisburseEligible ? "INQUIRY_OK" : "WAIT_ADMIN_APPROVAL",
     dana_response_message: isAutoDisburseEligible
       ? "Memproses pencairan otomatis DANA"
@@ -379,7 +379,7 @@ export async function executeUserWithdrawal(
       method: "DANA",
       account_number: phoneCheck.cleaned,
       account_name: verifiedCustomerName,
-      status: "diproses",
+      status: "processing",
     };
     const retry = await supabaseAdmin
       .from("withdrawals")
@@ -455,7 +455,7 @@ export async function executeUserWithdrawal(
       payload: {
         success: true,
         id: wdId,
-        status: "diproses",
+        status: "processing",
         autoDisbursed: false,
         requiresAdminApproval: true,
         customerName: verifiedCustomerName,
@@ -488,7 +488,7 @@ export async function executeUserWithdrawal(
       payload: {
         success: true,
         id: wdId,
-        status: "diproses",
+        status: "processing",
         autoDisbursed: false,
         requiresAdminApproval: true,
         customerName: verifiedCustomerName,
@@ -517,7 +517,7 @@ export async function executeUserWithdrawal(
 
   if (disburseRes.outcome === "SUCCESS") {
     await safeUpdateWithdrawal(wdId, {
-      status: "berhasil",
+      status: "success",
       processed_at: finishIso,
       updated_at: finishIso,
       dana_partner_reference_no: partnerRefNo,
@@ -574,7 +574,7 @@ export async function executeUserWithdrawal(
       payload: {
         success: true,
         id: wdId,
-        status: "berhasil",
+        status: "success",
         autoDisbursed: true,
         customerName: verifiedCustomerName,
         referenceNo: disburseRes.referenceNo,
@@ -607,7 +607,7 @@ export async function executeUserWithdrawal(
       payload: {
         success: true,
         id: wdId,
-        status: "diproses",
+        status: "processing",
         autoDisbursed: false,
         customerName: verifiedCustomerName,
         netAmount: cleanNet,
@@ -647,7 +647,7 @@ export async function executeUserWithdrawal(
       payload: {
         success: true,
         id: wdId,
-        status: "diproses",
+        status: "processing",
         autoDisbursed: false,
         pendingDanaConfirm: true,
         customerName: verifiedCustomerName,
@@ -660,7 +660,7 @@ export async function executeUserWithdrawal(
   const transitioned = await safeUpdateWithdrawal(
     wdId,
     {
-      status: "ditolak",
+      status: "rejected",
       updated_at: finishIso,
       dana_partner_reference_no: partnerRefNo,
       dana_response_code: disburseRes.responseCode,
@@ -668,7 +668,7 @@ export async function executeUserWithdrawal(
       dana_checked_at: finishIso,
       admin_note: `Gagal cair otomatis DANA (${disburseRes.responseCode})`,
     },
-    "diproses"
+    "processing"
   );
 
   if (transitioned) {

@@ -108,7 +108,7 @@ export async function renderSingleWdCard(withdrawalId: string): Promise<{
   const st = String(w.status || "").toLowerCase();
   const amt = Number(w.amount) || 0;
   const net = Math.max(0, Number(w.net_amount) || amt - (Number(w.tax_fee) || 0));
-  const isPending = st === "diproses" || st === "pending";
+  const isPending = st === "processing" || st === "pending";
 
   const html =
     `🏧 <b>WD #<code>${escapeHtml(String(w.id).slice(0, 8))}</code></b>\n` +
@@ -116,7 +116,7 @@ export async function renderSingleWdCard(withdrawalId: string): Promise<{
     `Tujuan: DANA ${escapeHtml(maskPhone(w.account_number))} a/n <b>${escapeHtml(
       w.account_name || "-"
     )}</b>\n` +
-    `Status: <b>${escapeHtml(String(w.status || "diproses"))}</b> • ${formatWib(w.created_at)}`;
+    `Status: <b>${escapeHtml(String(w.status || "processing"))}</b> • ${formatWib(w.created_at)}`;
 
   return {
     html,
@@ -190,7 +190,7 @@ export async function buildWdConfirmationPrompt(
   }
 
   const st = String(w.status || "").toLowerCase();
-  if (!["diproses", "pending"].includes(st)) {
+  if (!["processing", "pending"].includes(st)) {
     return {
       html: `ℹ️ WD #<code>${escapeHtml(
         String(w.id).slice(0, 8)
@@ -387,8 +387,8 @@ export async function adminBotProcessWithdrawal(params: {
     return { ok: false, html: `❌ Data penarikan tidak ditemukan.` };
   }
 
-  const prevWdStatus = String(wd.status || "diproses");
-  if (!["diproses", "pending"].includes(prevWdStatus.toLowerCase())) {
+  const prevWdStatus = String(wd.status || "processing");
+  if (!["processing", "pending"].includes(prevWdStatus.toLowerCase())) {
     return {
       ok: false,
       html: `ℹ️ Penarikan #<code>${escapeHtml(
@@ -419,7 +419,7 @@ export async function adminBotProcessWithdrawal(params: {
       const { updated } = await safeUpdateWdRow(
         withdrawalId,
         {
-          status: "berhasil",
+          status: "success",
           processed_at: nowIso,
           updated_at: nowIso,
           dana_reference_no: priorStatus.originalReferenceNo || wd.dana_reference_no || null,
@@ -535,7 +535,7 @@ export async function adminBotProcessWithdrawal(params: {
 
     if (disburseRes.outcome === "SUCCESS") {
       await safeUpdateWdRow(withdrawalId, {
-        status: "berhasil",
+        status: "success",
         processed_at: doneIso,
         updated_at: doneIso,
         dana_partner_reference_no: partnerRefNo,
@@ -625,7 +625,7 @@ export async function adminBotProcessWithdrawal(params: {
     const { updated: markedFailed } = await safeUpdateWdRow(
       withdrawalId,
       {
-        status: "ditolak",
+        status: "rejected",
         updated_at: doneIso,
         dana_partner_reference_no: partnerRefNo,
         dana_response_code: disburseRes.responseCode,
@@ -688,7 +688,7 @@ export async function adminBotProcessWithdrawal(params: {
   const { updated, error: updErr } = await safeUpdateWdRow(
     withdrawalId,
     {
-      status: "ditolak",
+      status: "rejected",
       admin_note: "Ditolak oleh Admin via Bot Telegram",
       updated_at: nowIso,
     },
@@ -726,7 +726,7 @@ export async function adminBotProcessWithdrawal(params: {
       actor: actorTag,
       action: "ADMIN_BOT_REJECT_WITHDRAWAL",
       prevStatus: prevWdStatus,
-      newStatus: "ditolak",
+      newStatus: "rejected",
       amount: wdAmount,
     },
   });

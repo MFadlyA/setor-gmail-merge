@@ -334,13 +334,13 @@ export type DepositRecord = {
 
 export const mockDeposits: DepositRecord[] = [];
 
-export type WithdrawalStatus = "diproses" | "berhasil" | "ditolak";
+export type WithdrawalStatus = "pending" | "processing" | "success" | "rejected" | "failed";
 
 export type WithdrawalRecord = {
   id: string;
   amount: number;
   status: WithdrawalStatus;
-  method: "DANA" | "OVO" | "GOPAY" | "SHOPEEPAY" | string;
+  method: "DANA";
   accountNumber: string;
   accountName?: string;
   createdAt: string;

@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
       const { count } = await supabaseAdmin
         .from("withdrawals")
         .select("id", { count: "exact", head: true })
-        .eq("status", "diproses")
+        .eq("status", "processing")
         .not("dana_partner_reference_no", "is", null);
       pendingReconcileCount = count || 0;
     }
@@ -67,12 +67,12 @@ export async function GET(req: NextRequest) {
       const st = String(w.status || "").toLowerCase();
       const createdMs = w.created_at ? new Date(w.created_at).getTime() : 0;
 
-      if (amt > 0 && st !== "ditolak" && st !== "failed") {
+      if (amt > 0 && st !== "rejected" && st !== "failed") {
         sumWdAmount += amt;
         countWdForAvg += 1;
       }
 
-      if (st === "pending" || st === "diproses") {
+      if (st === "pending" || st === "processing") {
         if (amt > AUTO_DISBURSE_MAX_AMOUNT) {
           pendingManualAccCount += 1;
           pendingManualAccAmount += amt;
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
         createdMs >= startOfTodayWibUtcMs &&
         amt > 0 &&
         amt <= AUTO_DISBURSE_MAX_AMOUNT &&
-        (st === "berhasil" || st === "success" || st === "diproses")
+        (st === "success" || st === "processing")
       ) {
         autoTodayCount += 1;
         autoTodayAmount += amt;

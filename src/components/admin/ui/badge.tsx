@@ -241,7 +241,7 @@ export function StatusBadge({ status }: { status: string }) {
       </Badge>
     );
   }
-  if (s === "pending" || s === "proses" || s === "in_progress") {
+  if (s === "pending" || s === "processing" || s === "proses" || s === "in_progress") {
     return (
       <Badge variant="warning" size="sm" shape="circle" appearance="light">
         Sedang Diproses

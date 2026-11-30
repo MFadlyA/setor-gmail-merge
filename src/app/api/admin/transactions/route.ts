@@ -243,11 +243,11 @@ export async function PATCH(req: NextRequest) {
       }
 
       const wdStatusMap: Record<string, { wd: string; tx: string }> = {
-        success: { wd: "berhasil", tx: "success" },
-        berhasil: { wd: "berhasil", tx: "success" },
-        rejected: { wd: "ditolak", tx: "failed" },
-        failed: { wd: "ditolak", tx: "failed" },
-        ditolak: { wd: "ditolak", tx: "failed" },
+        success: { wd: "success", tx: "success" },
+        berhasil: { wd: "success", tx: "success" },
+        rejected: { wd: "rejected", tx: "failed" },
+        failed: { wd: "rejected", tx: "failed" },
+        ditolak: { wd: "rejected", tx: "failed" },
       };
 
       const mapped = wdStatusMap[newStatus];
@@ -258,8 +258,8 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const prevWdStatus = String(wd.status || "diproses");
-      const wasPending = ["diproses", "pending"].includes(prevWdStatus.toLowerCase());
+      const prevWdStatus = String(wd.status || "processing");
+      const wasPending = ["processing", "pending"].includes(prevWdStatus.toLowerCase());
       if (!wasPending) {
         return NextResponse.json(
           {
@@ -288,7 +288,7 @@ export async function PATCH(req: NextRequest) {
           const { updated } = await safeUpdateWdRow(
             id,
             {
-              status: "berhasil",
+              status: "success",
               processed_at: nowIso,
               updated_at: nowIso,
               dana_reference_no: priorStatus.originalReferenceNo || wd.dana_reference_no || null,
@@ -320,7 +320,7 @@ export async function PATCH(req: NextRequest) {
             });
           }
 
-          if (mapped.wd === "ditolak") {
+          if (mapped.wd === "rejected") {
             return NextResponse.json(
               {
                 success: false,
@@ -347,13 +347,13 @@ export async function PATCH(req: NextRequest) {
           );
         }
 
-        if (priorStatus.mappedOutcome === "FAILED" && mapped.wd === "berhasil") {
+        if (priorStatus.mappedOutcome === "FAILED" && mapped.wd === "success") {
           // Previous attempt definitively failed at DANA; allow fresh retry below with new partnerReferenceNo
         }
       }
 
-      // Admin Approve (`berhasil`) for DANA -> Call `transferToDana` via DANA API!
-      if (isDanaMethod && mapped.wd === "berhasil") {
+      // Admin Approve (`success`) for DANA -> Call `transferToDana` via DANA API!
+      if (isDanaMethod && mapped.wd === "success") {
         if (!isDanaConfigured()) {
           return NextResponse.json(
             {
@@ -413,7 +413,7 @@ export async function PATCH(req: NextRequest) {
 
         if (disburseRes.outcome === "SUCCESS") {
           await safeUpdateWdRow(id, {
-            status: "berhasil",
+            status: "success",
             processed_at: doneIso,
             updated_at: doneIso,
             dana_partner_reference_no: partnerRefNo,
@@ -464,7 +464,7 @@ export async function PATCH(req: NextRequest) {
               withdrawal_id: id,
               user_id: wd.user_id || null,
               prev_status: prevWdStatus,
-              new_status: "berhasil",
+              new_status: "success",
               amount: Number(wd.amount) || 0,
               net_amount: netAmountToSend,
               destination_masked: maskDanaDestination(wd.account_number),
@@ -527,7 +527,7 @@ export async function PATCH(req: NextRequest) {
         const { updated: markedFailed } = await safeUpdateWdRow(
           id,
           {
-            status: "ditolak",
+            status: "rejected",
             updated_at: doneIso,
             dana_partner_reference_no: partnerRefNo,
             dana_response_code: disburseRes.responseCode,
@@ -575,7 +575,7 @@ export async function PATCH(req: NextRequest) {
         updated_at: nowIso,
       };
       if (adminNote) updatePayload.admin_note = adminNote;
-      if (mapped.wd === "berhasil") {
+      if (mapped.wd === "success") {
         updatePayload.processed_at = nowIso;
       }
 
@@ -594,7 +594,7 @@ export async function PATCH(req: NextRequest) {
         .eq("reference_id", id)
         .eq("type", "withdrawal");
 
-      if (mapped.wd === "ditolak" && wasPending) {
+      if (mapped.wd === "rejected" && wasPending) {
         await refundUserWithdrawalBalance(wd);
       }
 
@@ -633,7 +633,7 @@ export async function PATCH(req: NextRequest) {
         },
       });
 
-      if (mapped.wd === "berhasil") {
+      if (mapped.wd === "success") {
         notifyUserWithdrawalResult({
           userId: String(wd.user_id),
           withdrawalId: id,
@@ -645,7 +645,7 @@ export async function PATCH(req: NextRequest) {
           ),
           accountNumber: String(wd.account_number || ""),
         });
-      } else if (mapped.wd === "ditolak" && wasPending) {
+      } else if (mapped.wd === "rejected" && wasPending) {
         notifyUserWithdrawalResult({
           userId: String(wd.user_id),
           withdrawalId: id,

@@ -117,8 +117,8 @@ function buildMenuLines(isLinked: boolean, isAdmin: boolean): string {
 
 function wdStatusShort(status?: string | null): string {
   const st = String(status || "").toLowerCase();
-  if (st === "berhasil") return "Berhasil";
-  if (st === "ditolak") return "Ditolak";
+  if (st === "success") return "Berhasil";
+  if (st === "rejected" || st === "failed") return "Ditolak";
   return "Diproses";
 }
 
