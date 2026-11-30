@@ -25,10 +25,24 @@ async function signCronPayload(secret, message) {
     .join("");
 }
 
-async function notifyWorker5xxTelegram(env, label, detail) {
+const ALERT_5XX_COOLDOWN_MS = 60_000;
+const last5xxAlertByPath = new Map();
+
+async function notifyWorker5xxTelegram(env, pathname, label, detail) {
   const token = env?.TELEGRAM_BOT_TOKEN;
-  const chatId = env?.TELEGRAM_CHAT_ID || "-1003715736899";
+  const chatId = env?.TELEGRAM_ADMIN_CHAT_ID || env?.TELEGRAM_CHAT_ID;
   if (!token || !chatId) return;
+
+  const now = Date.now();
+  const prevTs = last5xxAlertByPath.get(pathname) || 0;
+  if (now - prevTs < ALERT_5XX_COOLDOWN_MS) {
+    return;
+  }
+  if (last5xxAlertByPath.size > 200) {
+    last5xxAlertByPath.clear();
+  }
+  last5xxAlertByPath.set(pathname, now);
+
   try {
     const safeDetail = String(detail || "Unknown 5xx error").slice(0, 600);
     await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -52,6 +66,7 @@ const workerEntrypoint = {
       if (response.status >= 500 && url.pathname.startsWith("/api/")) {
         const alertPromise = notifyWorker5xxTelegram(
           env,
+          url.pathname,
           `${request.method} ${url.pathname} (HTTP ${response.status})`,
           `API returned status ${response.status}`
         );
@@ -66,6 +81,7 @@ const workerEntrypoint = {
       const msg = err instanceof Error ? err.message : String(err);
       const alertPromise = notifyWorker5xxTelegram(
         env,
+        url.pathname,
         `${request.method} ${url.pathname} (Uncaught)`,
         msg
       );

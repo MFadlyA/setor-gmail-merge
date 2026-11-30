@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
@@ -5,6 +6,12 @@ import { getClientIp } from "@/lib/security/rate-limiter";
 import { logUserActivity } from "@/lib/security/activity-logger";
 
 export const dynamic = "force-dynamic";
+
+function timingSafeStateEqual(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb) && a.length === b.length;
+}
 
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
@@ -22,7 +29,7 @@ export async function GET(req: NextRequest) {
   const state = searchParams.get("state");
   const storedState = req.cookies.get("g_oauth_state")?.value;
 
-  if (!code || !state || !storedState || state !== storedState) {
+  if (!code || !state || !storedState || !timingSafeStateEqual(state, storedState)) {
     return NextResponse.redirect(
       `${origin}/?error=${encodeURIComponent("Sesi otentikasi Google tidak valid atau kedaluwarsa. Silakan coba lagi.")}`
     );

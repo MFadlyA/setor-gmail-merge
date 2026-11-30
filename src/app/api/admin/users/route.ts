@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, fetchAllRows, listAllAuthUsers } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString, sanitizeNumber } from "@/lib/security/sanitize";
+import { sanitizeErrorMessage } from "@/lib/security";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { setWalletBalanceAtomicCas } from "@/lib/wallet/atomic";
 import {
@@ -180,7 +181,7 @@ export async function GET(req: NextRequest) {
   } catch (err: any) {
     console.error("Users GET API error:", err);
     return NextResponse.json(
-      { success: false, error: err?.message || "Gagal memuat daftar pengguna" },
+      { success: false, error: sanitizeErrorMessage(err, "Gagal memuat daftar pengguna") },
       { status: 500 }
     );
   }
@@ -356,7 +357,7 @@ export async function PATCH(req: NextRequest) {
   } catch (err: any) {
     console.error("Users PATCH API error:", err);
     return NextResponse.json(
-      { success: false, error: err?.message || "Gagal memperbarui pengguna" },
+      { success: false, error: sanitizeErrorMessage(err, "Gagal memperbarui pengguna") },
       { status: 500 }
     );
   }
@@ -437,7 +438,7 @@ export async function DELETE(req: NextRequest) {
   } catch (err: any) {
     console.error("Users DELETE API error:", err);
     return NextResponse.json(
-      { success: false, error: err?.message || "Gagal menghapus pengguna" },
+      { success: false, error: sanitizeErrorMessage(err, "Gagal menghapus pengguna") },
       { status: 500 }
     );
   }

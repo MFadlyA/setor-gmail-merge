@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { DEFAULT_CONFIG } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +66,7 @@ export async function POST(
           .select("value")
           .eq("key", "site_config")
           .maybeSingle();
-        let defaultPw = "winter1212";
+        let defaultPw = DEFAULT_CONFIG.default_password;
         if (cfgRow?.value) {
           try {
             const parsed =
