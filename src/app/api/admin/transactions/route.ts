@@ -14,15 +14,25 @@ import {
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
 import { notifyUserWithdrawalResult } from "@/lib/telegram-bot/user-notify";
+import { runInBackground, sendAdminMessage } from "@/lib/telegram-bot/api";
+import { escapeHtml, formatRupiah } from "@/lib/telegram-bot/format";
+
+const IN_FLIGHT_DISBURSE_GUARD_MS = 120_000;
 
 async function safeUpdateWdRow(
   id: string,
   payload: Record<string, unknown>,
-  expectedPrevStatus?: string
+  expectedPrevStatus?: string,
+  options?: { blockIfDisbursing?: boolean }
 ): Promise<{ updated: boolean; error?: any }> {
   let q = supabaseAdmin.from("withdrawals").update(payload).eq("id", id);
   if (expectedPrevStatus !== undefined) {
     q = q.eq("status", expectedPrevStatus);
+  }
+  if (options?.blockIfDisbursing) {
+    q = q.or(
+      "dana_response_code.is.null,and(dana_response_code.neq.ADMIN_DISBURSING,dana_response_code.neq.DISBURSING)"
+    );
   }
   let { data, error } = await q.select("id");
 
@@ -308,8 +318,37 @@ export async function PATCH(req: NextRequest) {
           : null;
       const nowIso = new Date().toISOString();
 
-      // Safety check if an earlier DANA transfer call was uncertain (`dana_partner_reference_no` exists)
-      if (isDanaMethod && existingPartnerRef && isDanaConfigured()) {
+      // Guard: reject any admin mutation while a DANA disbursement is actively in-flight (< 120s)
+      const currentRespCode = String(wd.dana_response_code || "");
+      const wdUpdatedMs = wd.updated_at ? new Date(wd.updated_at).getTime() : 0;
+      if (
+        (currentRespCode === "DISBURSING" || currentRespCode === "ADMIN_DISBURSING") &&
+        Number.isFinite(wdUpdatedMs) &&
+        Date.now() - wdUpdatedMs < IN_FLIGHT_DISBURSE_GUARD_MS
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "Pencairan DANA untuk penarikan ini sedang berjalan (in-flight). Tunggu hingga 2 menit atau jalankan Rekonsiliasi DANA sebelum mengambil tindakan lain.",
+          },
+          { status: 409 }
+        );
+      }
+
+      // Safety check if an earlier DANA transfer call was initiated (`dana_partner_reference_no` exists)
+      if (isDanaMethod && existingPartnerRef) {
+        if (!isDanaConfigured()) {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Tidak dapat memproses penarikan yang sudah memiliki referensi DANA saat kredensial DANA belum aktif (fail-closed demi mencegah pencairan/refund ganda).",
+            },
+            { status: 503 }
+          );
+        }
+
         const priorStatus = await queryTopUpStatus(
           existingPartnerRef,
           wd.dana_reference_no || undefined
@@ -378,8 +417,18 @@ export async function PATCH(req: NextRequest) {
           );
         }
 
-        if (priorStatus.mappedOutcome === "FAILED" && mapped.wd === "success") {
-          // Previous attempt definitively failed at DANA; allow fresh retry below with new partnerReferenceNo
+        // Fail-closed: ONLY definitively FAILED prior attempts may proceed to retry (approve) or reject+refund.
+        // UNKNOWN (network/5xx) and NOT_FOUND (not yet indexed) MUST NOT fall through.
+        if (priorStatus.mappedOutcome !== "FAILED") {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Status percobaan DANA sebelumnya belum dapat dipastikan (${priorStatus.mappedOutcome}${
+                priorStatus.responseCode ? ` / ${priorStatus.responseCode}` : ""
+              }). Mutasi diblokir demi mencegah pencairan atau refund ganda — tunggu beberapa saat lalu jalankan Rekonsiliasi DANA.`,
+            },
+            { status: 409 }
+          );
         }
       }
 
@@ -446,21 +495,51 @@ export async function PATCH(req: NextRequest) {
         const doneIso = new Date().toISOString();
 
         if (disburseRes.outcome === "SUCCESS") {
-          await safeUpdateWdRow(id, {
-            status: "success",
-            processed_at: doneIso,
-            updated_at: doneIso,
-            dana_partner_reference_no: partnerRefNo,
-            dana_reference_no: disburseRes.referenceNo || null,
-            dana_response_code: disburseRes.responseCode,
-            dana_response_message: disburseRes.responseMessage,
-            dana_checked_at: doneIso,
-            admin_note:
-              adminNote ||
-              (disburseRes.inconsistentFlag
-                ? "Disetujui Admin (4043818 Inconsistent Request — cek portal DANA)"
-                : "Disetujui Admin & cair otomatis via DANA"),
-          });
+          const { updated: finalizedSuccess } = await safeUpdateWdRow(
+            id,
+            {
+              status: "success",
+              processed_at: doneIso,
+              updated_at: doneIso,
+              dana_partner_reference_no: partnerRefNo,
+              dana_reference_no: disburseRes.referenceNo || null,
+              dana_response_code: disburseRes.responseCode,
+              dana_response_message: disburseRes.responseMessage,
+              dana_checked_at: doneIso,
+              admin_note:
+                adminNote ||
+                (disburseRes.inconsistentFlag
+                  ? "Disetujui Admin (4043818 Inconsistent Request — cek portal DANA)"
+                  : "Disetujui Admin & cair otomatis via DANA"),
+            },
+            prevWdStatus
+          );
+
+          if (!finalizedSuccess) {
+            console.error("[DANA_ADMIN_DISBURSE_SUCCESS_STATUS_CONFLICT]", {
+              withdrawalId: id,
+              partnerRefNo,
+              referenceNo: disburseRes.referenceNo,
+              expectedPrevStatus: prevWdStatus,
+            });
+            runInBackground(() =>
+              sendAdminMessage(
+                `🚨 <b>CRITICAL: Dana Cair di DANA tetapi Status DB Berubah</b>\n` +
+                  `• WD ID: <code>${escapeHtml(id)}</code>\n` +
+                  `• Nominal: <b>${formatRupiah(netAmountToSend)}</b>\n` +
+                  `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+                  `Segera periksa apakah WD terlanjur ditolak/di-refund paralel.`
+              )
+            );
+            return NextResponse.json(
+              {
+                success: false,
+                error:
+                  "Dana berhasil dikirim ke DANA tetapi status baris di database sudah berubah. Alert kritis telah dikirim ke Admin untuk rekonsiliasi manual.",
+              },
+              { status: 409 }
+            );
+          }
 
           await supabaseAdmin
             .from("transactions")
@@ -523,12 +602,16 @@ export async function PATCH(req: NextRequest) {
         }
 
         if (disburseRes.outcome === "MDA_INSUFFICIENT") {
-          await safeUpdateWdRow(id, {
-            dana_partner_reference_no: null,
-            dana_response_code: disburseRes.responseCode,
-            dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
-            updated_at: doneIso,
-          });
+          await safeUpdateWdRow(
+            id,
+            {
+              dana_partner_reference_no: null,
+              dana_response_code: disburseRes.responseCode,
+              dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
+              updated_at: doneIso,
+            },
+            prevWdStatus
+          );
 
           return NextResponse.json(
             {
@@ -541,13 +624,17 @@ export async function PATCH(req: NextRequest) {
         }
 
         if (disburseRes.outcome === "PENDING_RECONCILE") {
-          await safeUpdateWdRow(id, {
-            dana_partner_reference_no: partnerRefNo,
-            dana_response_code: disburseRes.responseCode,
-            dana_response_message: disburseRes.responseMessage,
-            dana_checked_at: doneIso,
-            updated_at: doneIso,
-          });
+          await safeUpdateWdRow(
+            id,
+            {
+              dana_partner_reference_no: partnerRefNo,
+              dana_response_code: disburseRes.responseCode,
+              dana_response_message: disburseRes.responseMessage,
+              dana_checked_at: doneIso,
+              updated_at: doneIso,
+            },
+            prevWdStatus
+          );
 
           return NextResponse.json({
             success: true,
@@ -613,7 +700,9 @@ export async function PATCH(req: NextRequest) {
         updatePayload.processed_at = nowIso;
       }
 
-      const { updated, error: updErr } = await safeUpdateWdRow(id, updatePayload, prevWdStatus);
+      const { updated, error: updErr } = await safeUpdateWdRow(id, updatePayload, prevWdStatus, {
+        blockIfDisbursing: true,
+      });
       if (updErr) throw updErr;
       if (!updated) {
         return NextResponse.json(

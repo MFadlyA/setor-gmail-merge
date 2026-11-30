@@ -10,19 +10,27 @@ import {
 } from "@/lib/dana/disbursement";
 import { atomicRefundWithdrawal } from "@/lib/dana/refund";
 import { isAcceptedDepositStatus, isRejectedDepositStatus } from "@/lib/mock-data";
-import { type InlineKeyboardMarkup } from "./api";
+import { type InlineKeyboardMarkup, runInBackground, sendAdminMessage } from "./api";
 import { categoryLabel, escapeHtml, formatRupiah, formatWib, maskPhone } from "./format";
 import { findProfileByChatId } from "./link";
 import { notifyUserDepositResult, notifyUserWithdrawalResult } from "./user-notify";
 
+const IN_FLIGHT_DISBURSE_GUARD_MS = 120_000;
+
 async function safeUpdateWdRow(
   id: string,
   payload: Record<string, unknown>,
-  expectedPrevStatus?: string
+  expectedPrevStatus?: string,
+  options?: { blockIfDisbursing?: boolean }
 ): Promise<{ updated: boolean; error?: unknown }> {
   let q = supabaseAdmin.from("withdrawals").update(payload).eq("id", id);
   if (expectedPrevStatus !== undefined) {
     q = q.eq("status", expectedPrevStatus);
+  }
+  if (options?.blockIfDisbursing) {
+    q = q.or(
+      "dana_response_code.is.null,and(dana_response_code.neq.ADMIN_DISBURSING,dana_response_code.neq.DISBURSING)"
+    );
   }
   let { data, error } = await q.select("id");
 
@@ -409,8 +417,29 @@ export async function adminBotProcessWithdrawal(params: {
       : null;
   const nowIso = new Date().toISOString();
 
-  // Safety check if prior DANA disbursement attempt had an uncertain outcome
-  if (existingPartnerRef && isDanaConfigured()) {
+  // Guard: reject any admin action while a DANA disbursement is actively in-flight (< 120s)
+  const currentRespCode = String(wd.dana_response_code || "");
+  const wdUpdatedMs = wd.updated_at ? new Date(wd.updated_at).getTime() : 0;
+  if (
+    (currentRespCode === "DISBURSING" || currentRespCode === "ADMIN_DISBURSING") &&
+    Number.isFinite(wdUpdatedMs) &&
+    Date.now() - wdUpdatedMs < IN_FLIGHT_DISBURSE_GUARD_MS
+  ) {
+    return {
+      ok: false,
+      html: `⏳ Pencairan DANA untuk WD ini sedang berjalan (in-flight). Tunggu hingga 2 menit atau tunggu rekonsiliasi otomatis.`,
+    };
+  }
+
+  // Safety check if prior DANA disbursement attempt was initiated
+  if (existingPartnerRef) {
+    if (!isDanaConfigured()) {
+      return {
+        ok: false,
+        html: `❌ Tidak dapat memproses WD yang sudah memiliki referensi DANA saat kredensial DANA belum aktif (fail-closed).`,
+      };
+    }
+
     const priorStatus = await queryTopUpStatus(
       existingPartnerRef,
       wd.dana_reference_no || undefined
@@ -485,6 +514,17 @@ export async function adminBotProcessWithdrawal(params: {
         html: `⏳ Transaksi ini masih berstatus <b>Pending</b> di DANA. Tunggu rekonsiliasi otomatis.`,
       };
     }
+
+    // Fail-closed: UNKNOWN or NOT_FOUND MUST NOT fall through to retry or reject+refund
+    if (priorStatus.mappedOutcome !== "FAILED") {
+      return {
+        ok: false,
+        html:
+          `⚠️ Status percobaan DANA sebelumnya belum dapat dipastikan (<code>${escapeHtml(
+            priorStatus.mappedOutcome
+          )}</code>). Aksi ditolak demi mencegah pencairan/refund ganda — tunggu rekonsiliasi otomatis.`,
+      };
+    }
   }
 
   if (action === "approve") {
@@ -553,19 +593,45 @@ export async function adminBotProcessWithdrawal(params: {
     const doneIso = new Date().toISOString();
 
     if (disburseRes.outcome === "SUCCESS") {
-      await safeUpdateWdRow(withdrawalId, {
-        status: "success",
-        processed_at: doneIso,
-        updated_at: doneIso,
-        dana_partner_reference_no: partnerRefNo,
-        dana_reference_no: disburseRes.referenceNo || null,
-        dana_response_code: disburseRes.responseCode,
-        dana_response_message: disburseRes.responseMessage,
-        dana_checked_at: doneIso,
-        admin_note: disburseRes.inconsistentFlag
-          ? "Disetujui Admin via Bot (4043818 — cek portal DANA)"
-          : "Disetujui Admin via Bot Telegram & cair otomatis ke DANA",
-      });
+      const { updated: finalizedSuccess } = await safeUpdateWdRow(
+        withdrawalId,
+        {
+          status: "success",
+          processed_at: doneIso,
+          updated_at: doneIso,
+          dana_partner_reference_no: partnerRefNo,
+          dana_reference_no: disburseRes.referenceNo || null,
+          dana_response_code: disburseRes.responseCode,
+          dana_response_message: disburseRes.responseMessage,
+          dana_checked_at: doneIso,
+          admin_note: disburseRes.inconsistentFlag
+            ? "Disetujui Admin via Bot (4043818 — cek portal DANA)"
+            : "Disetujui Admin via Bot Telegram & cair otomatis ke DANA",
+        },
+        prevWdStatus
+      );
+
+      if (!finalizedSuccess) {
+        console.error("[DANA_BOT_DISBURSE_SUCCESS_STATUS_CONFLICT]", {
+          withdrawalId,
+          partnerRefNo,
+          referenceNo: disburseRes.referenceNo,
+          expectedPrevStatus: prevWdStatus,
+        });
+        runInBackground(() =>
+          sendAdminMessage(
+            `🚨 <b>CRITICAL: Dana Cair via Bot tetapi Status DB Berubah</b>\n` +
+              `• WD ID: <code>${escapeHtml(withdrawalId)}</code>\n` +
+              `• Nominal: <b>${formatRupiah(netAmountToSend)}</b>\n` +
+              `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+              `Segera periksa apakah WD terlanjur ditolak/di-refund paralel.`
+          )
+        );
+        return {
+          ok: false,
+          html: `🚨 Dana cair di DANA tetapi status DB sudah berubah. Segera cek manual di panel Admin.`,
+        };
+      }
 
       await supabaseAdmin
         .from("transactions")
@@ -612,12 +678,16 @@ export async function adminBotProcessWithdrawal(params: {
     }
 
     if (disburseRes.outcome === "MDA_INSUFFICIENT") {
-      await safeUpdateWdRow(withdrawalId, {
-        dana_partner_reference_no: null,
-        dana_response_code: disburseRes.responseCode,
-        dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
-        updated_at: doneIso,
-      });
+      await safeUpdateWdRow(
+        withdrawalId,
+        {
+          dana_partner_reference_no: null,
+          dana_response_code: disburseRes.responseCode,
+          dana_response_message: `${disburseRes.responseMessage || "Insufficient MDA"} [attempt:${currentAttempt}]`,
+          updated_at: doneIso,
+        },
+        prevWdStatus
+      );
 
       return {
         ok: false,
@@ -626,13 +696,17 @@ export async function adminBotProcessWithdrawal(params: {
     }
 
     if (disburseRes.outcome === "PENDING_RECONCILE") {
-      await safeUpdateWdRow(withdrawalId, {
-        dana_partner_reference_no: partnerRefNo,
-        dana_response_code: disburseRes.responseCode,
-        dana_response_message: disburseRes.responseMessage,
-        dana_checked_at: doneIso,
-        updated_at: doneIso,
-      });
+      await safeUpdateWdRow(
+        withdrawalId,
+        {
+          dana_partner_reference_no: partnerRefNo,
+          dana_response_code: disburseRes.responseCode,
+          dana_response_message: disburseRes.responseMessage,
+          dana_checked_at: doneIso,
+          updated_at: doneIso,
+        },
+        prevWdStatus
+      );
 
       return {
         ok: true,
@@ -711,7 +785,8 @@ export async function adminBotProcessWithdrawal(params: {
       admin_note: "Ditolak oleh Admin via Bot Telegram",
       updated_at: nowIso,
     },
-    prevWdStatus
+    prevWdStatus,
+    { blockIfDisbursing: true }
   );
 
   if (updErr || !updated) {
