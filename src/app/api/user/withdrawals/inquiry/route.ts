@@ -50,7 +50,7 @@ function extractBearerOrCookieToken(req: NextRequest): string | null {
  * the recipient name before submitting their withdrawal.
  */
 export async function POST(req: NextRequest) {
-  const csrf = validateCsrf(req);
+  const csrf = validateCsrf(req, { requireOrigin: true });
   if (!csrf.valid) {
     return NextResponse.json(
       { success: false, error: "Akses ditolak: Validasi keamanan permintaan gagal." },

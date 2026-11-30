@@ -65,7 +65,7 @@ export async function requireAdminAuth(
 
   // 2. CSRF Validation for state-changing requests
   if (!options?.allowCsrfBypass) {
-    const csrfCheck = validateCsrf(req);
+    const csrfCheck = validateCsrf(req, { requireOrigin: true });
     if (!csrfCheck.valid) {
       await logAuditEvent({
         event: "CSRF_BLOCKED",

@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   const country = req.headers.get("cf-ipcountry") || null;
   const userAgent = req.headers.get("user-agent") || null;
 
-  const csrf = validateCsrf(req);
+  const csrf = validateCsrf(req, { requireOrigin: true });
   if (!csrf.valid) {
     return NextResponse.json(
       { success: false, error: "Akses ditolak: Validasi keamanan permintaan gagal." },

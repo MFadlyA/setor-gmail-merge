@@ -23,9 +23,16 @@ function isAllowedOriginUrl(originStr: string): boolean {
 }
 
 /**
- * Validates CSRF for state-modifying HTTP methods (POST, PATCH, PUT, DELETE)
+ * Validates CSRF for state-modifying HTTP methods (POST, PATCH, PUT, DELETE).
+ * When `requireOrigin` is true (or on critical cookie-authenticated endpoints such as
+ * `/api/admin/*` and `/api/user/withdrawals*`), a valid trusted `Origin` or `Referer`
+ * header is strictly mandatory — fallback headers (`X-Requested-With`, `Authorization`)
+ * are not accepted in place of Origin/Referer.
  */
-export function validateCsrf(req: NextRequest): { valid: boolean; reason?: string } {
+export function validateCsrf(
+  req: NextRequest,
+  options?: { requireOrigin?: boolean }
+): { valid: boolean; reason?: string } {
   const method = req.method.toUpperCase();
 
   // Safe read-only methods do not modify server state
@@ -62,7 +69,21 @@ export function validateCsrf(req: NextRequest): { valid: boolean; reason?: strin
     }
   }
 
-  // 3. Fallback when Origin & Referer are stripped: require explicit non-simple header or same-origin Fetch Metadata
+  // 3. Critical endpoints (WD, Admin) strictly require Origin/Referer (R-5d)
+  const pathname = req.nextUrl.pathname;
+  const isCriticalRoute =
+    Boolean(options?.requireOrigin) ||
+    pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/api/user/withdrawals");
+
+  if (isCriticalRoute) {
+    return {
+      valid: false,
+      reason: "Missing required Origin or Referer header on critical endpoint",
+    };
+  }
+
+  // 4. Non-critical fallback when Origin & Referer are stripped: require explicit non-simple header or same-origin Fetch Metadata
   const xRequestedWith = req.headers.get("x-requested-with");
   const authHeader = req.headers.get("authorization");
   if (
