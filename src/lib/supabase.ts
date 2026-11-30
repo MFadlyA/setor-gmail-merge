@@ -805,6 +805,9 @@ export interface SiteConfig {
   is_withdrawal_active: boolean;
   is_maintenance_mode: boolean;
   maintenance_message: string;
+  credential_retention_days_rejected?: number;
+  credential_retention_days_accepted?: number;
+  credential_purge_accepted_enabled?: boolean;
 }
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = {

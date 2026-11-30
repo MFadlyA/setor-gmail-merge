@@ -59,6 +59,7 @@ export default function CmsPage() {
   const [savedSnapshot, setSavedSnapshot] = useState<string>(JSON.stringify(DEFAULT_CONFIG));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [purgingCredentials, setPurgingCredentials] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
@@ -1333,6 +1334,133 @@ export default function CmsPage() {
                         }`}
                       />
                     </button>
+                  </div>
+
+                  {/* Retensi & Auto-Purge Kredensial (H-2) */}
+                  <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-white block">
+                          Retensi &amp; Purge Kredensial Setoran
+                        </span>
+                        <span className="text-[10px] text-zinc-400">
+                          Hapus password &amp; 2FA lama dari deposit_credentials tanpa menghapus riwayat setoran.
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300">
+                          Retensi Ditolak (hari)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          value={config.credential_retention_days_rejected}
+                          onChange={(e) =>
+                            updateField(
+                              "credential_retention_days_rejected",
+                              Math.max(1, Math.min(3650, Math.floor(Number(e.target.value) || 30)))
+                            )
+                          }
+                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300">
+                          Retensi Diterima (hari)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          value={config.credential_retention_days_accepted}
+                          onChange={(e) =>
+                            updateField(
+                              "credential_retention_days_accepted",
+                              Math.max(1, Math.min(3650, Math.floor(Number(e.target.value) || 180)))
+                            )
+                          }
+                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <div>
+                        <span className="text-[11px] font-semibold text-zinc-200 block">
+                          Aktifkan purge untuk setoran Diterima (default: MATI)
+                        </span>
+                        <span className="text-[10px] text-zinc-500">
+                          Hanya aktifkan jika kredensial akun diterima sudah tidak dibutuhkan lagi.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateField(
+                            "credential_purge_accepted_enabled",
+                            !config.credential_purge_accepted_enabled
+                          )
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          config.credential_purge_accepted_enabled ? "bg-amber-600" : "bg-zinc-800"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            config.credential_purge_accepted_enabled ? "translate-x-4.5" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="pt-1 flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={purgingCredentials}
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `Jalankan purge kredensial lama sekarang? (Ditolak > ${config.credential_retention_days_rejected} hari${
+                                config.credential_purge_accepted_enabled
+                                  ? `, Diterima > ${config.credential_retention_days_accepted} hari`
+                                  : ", Diterima tidak disentuh"
+                              })`
+                            )
+                          ) {
+                            return;
+                          }
+                          setPurgingCredentials(true);
+                          setSaveError(null);
+                          setSaveSuccess(null);
+                          try {
+                            const res = await adminFetch("/api/admin/credentials/purge", {
+                              method: "POST",
+                            });
+                            const json = await res.json().catch(() => ({}));
+                            if (!res.ok || !json?.success) {
+                              throw new Error(json?.error || "Gagal menjalankan purge kredensial.");
+                            }
+                            setSaveSuccess(
+                              `Purge selesai: ${json.totalPurged ?? 0} baris dibersihkan (${json.purgedRejectedCount ?? 0} ditolak, ${json.purgedAcceptedCount ?? 0} diterima).`
+                            );
+                          } catch (err) {
+                            setSaveError(
+                              err instanceof Error ? err.message : "Gagal menjalankan purge kredensial."
+                            );
+                          } finally {
+                            setPurgingCredentials(false);
+                          }
+                        }}
+                        className="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer"
+                      >
+                        {purgingCredentials ? "Memproses Purge..." : "Purge Kredensial Lama"}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>

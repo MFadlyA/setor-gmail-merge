@@ -152,6 +152,19 @@ export async function POST(req: NextRequest) {
       is_withdrawal_active: Boolean(config.is_withdrawal_active),
       is_maintenance_mode: Boolean(config.is_maintenance_mode),
       maintenance_message: sanitizeString(config.maintenance_message, 300) || DEFAULT_CONFIG.maintenance_message,
+      credential_retention_days_rejected: sanitizeNumber(
+        config.credential_retention_days_rejected,
+        1,
+        3650,
+        DEFAULT_CONFIG.credential_retention_days_rejected
+      ),
+      credential_retention_days_accepted: sanitizeNumber(
+        config.credential_retention_days_accepted,
+        1,
+        3650,
+        DEFAULT_CONFIG.credential_retention_days_accepted
+      ),
+      credential_purge_accepted_enabled: Boolean(config.credential_purge_accepted_enabled),
     };
 
     // Merge incoming config with default to ensure complete structure

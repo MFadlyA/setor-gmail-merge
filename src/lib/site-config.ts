@@ -50,6 +50,11 @@ export interface SiteConfig {
   is_withdrawal_active: boolean;  // Default: true
   is_maintenance_mode: boolean;   // Default: false
   maintenance_message: string;    // Default: "Platform sedang dalam pemeliharaan berkala..."
+
+  // 6. Retensi Kredensial (H-2)
+  credential_retention_days_rejected: number; // Default: 30
+  credential_retention_days_accepted: number; // Default: 180
+  credential_purge_accepted_enabled: boolean; // Default: false (MATI)
 }
 
 export const DEFAULT_CONFIG: SiteConfig = {
@@ -106,6 +111,10 @@ export const DEFAULT_CONFIG: SiteConfig = {
   is_maintenance_mode: false,
   maintenance_message:
     "Platform sedang dalam pemeliharaan berkala untuk peningkatan sistem. Mohon kembali beberapa saat lagi.",
+
+  credential_retention_days_rejected: 30,
+  credential_retention_days_accepted: 180,
+  credential_purge_accepted_enabled: false,
 };
 
 export interface CmsVersion {
