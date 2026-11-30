@@ -44,13 +44,15 @@ import { parseCmsVideo } from "@/lib/cms-video";
 import { CmsPreviewFrame, VideoSample } from "@/components/admin/dashboard/cms-preview";
 import { DEFAULT_CONFIG, type CmsVersion, SiteConfig } from "@/lib/site-config";
 import { adminFetch } from "@/lib/api-client";
+import { EmailRequestsTab } from "@/components/admin/cms/email-requests-tab";
 
 type CmsTab =
   | "landing"
   | "rules"
   | "pricing"
   | "contacts"
-  | "features";
+  | "features"
+  | "requests";
 
 type PreviewDevice = "desktop" | "mobile";
 
@@ -279,6 +281,7 @@ export default function CmsPage() {
     pricing: "Harga",
     contacts: "Kontak",
     features: "Fitur",
+    requests: "Request Email",
   };
 
   const activeTabRoutes: Record<CmsTab, string> = {
@@ -287,6 +290,7 @@ export default function CmsPage() {
     pricing: "https://setorgmail.com",
     contacts: "https://setorgmail.com/laporan",
     features: "https://setorgmail.com",
+    requests: "https://setorgmail.com/setor",
   };
 
   useEffect(() => () => clearTimeout(typingTimer.current), []);
@@ -422,14 +426,15 @@ export default function CmsPage() {
         {/* ========================================================= */}
         <div className="lg:col-span-6 xl:col-span-6 lg:h-full lg:flex lg:flex-col min-w-0 min-h-0">
           <div className="flex-1 min-h-0 lg:overflow-y-auto lg:pr-2 space-y-4 pb-28">
-          {/* Form Tabs Navigation - Always 1 Clean Horizontal Row */}
-          <div className="grid grid-cols-5 gap-1.5 p-1.5 bg-zinc-900/85 border border-zinc-800/90 rounded-2xl shadow-sm">
+          {/* Form Tabs Navigation - Responsive Horizontal Row */}
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 p-1.5 bg-zinc-900/85 border border-zinc-800/90 rounded-2xl shadow-sm">
             {[
               { key: "landing", label: "Landing", icon: Megaphone },
               { key: "rules", label: "Rules", icon: FileText },
               { key: "pricing", label: "Harga", icon: DollarSign },
               { key: "contacts", label: "Kontak", icon: Share2 },
               { key: "features", label: "Fitur", icon: ShieldAlert },
+              { key: "requests", label: "Request Email", icon: Mail },
             ].map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.key;
@@ -1467,6 +1472,12 @@ export default function CmsPage() {
             )}
 
           </fieldset></form>
+          {activeTab === "requests" && (
+            <EmailRequestsTab
+              defaultFreshPrice={config.price_per_gmail}
+              defaultOldPrice={config.price_bebas}
+            />
+          )}
           <details className="mt-4 rounded-xl border border-zinc-800 p-3 text-xs text-zinc-300">
             <summary className="cursor-pointer font-semibold">Riwayat versi ({versions.length} / 5)</summary>
             {!versions.length && <p className="mt-2">Riwayat tersedia setelah penyimpanan berikutnya.</p>}
