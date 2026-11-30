@@ -297,6 +297,12 @@ export function AuthCard({
       return;
     }
 
+    const turnstileToken = new FormData(event.currentTarget).get("cf-turnstile-response");
+    if (!turnstileToken) {
+      toast.error("Selesaikan verifikasi Cloudflare terlebih dahulu.");
+      return;
+    }
+
     setIsLoading(true);
     setErrors({});
     try {
@@ -308,7 +314,7 @@ export function AuthCard({
             "Content-Type": "application/json",
             "X-Requested-With": "XMLHttpRequest",
           },
-          body: JSON.stringify({ email: cleanEmail }),
+          body: JSON.stringify({ email: cleanEmail, token: turnstileToken }),
         });
         if (checkRes.ok) {
           const checkData = await checkRes.json();
@@ -356,6 +362,7 @@ export function AuthCard({
       toast.error("Terjadi kendala saat mengirim email pemulihan.");
     } finally {
       setIsLoading(false);
+      setChallengeAttempt((value) => value + 1);
     }
   };
 
@@ -428,6 +435,8 @@ export function AuthCard({
                   setErrors({});
                 }}
               />
+
+              <TurnstileWidget key={`forgot-${challengeAttempt}`} action="forgot" />
 
               <Button
                 type="submit"

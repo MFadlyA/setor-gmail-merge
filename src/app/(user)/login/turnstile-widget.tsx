@@ -8,7 +8,7 @@ interface Turnstile {
   remove(id: string): void;
 }
 
-export function TurnstileWidget({ action }: { action: "login" | "register" }) {
+export function TurnstileWidget({ action }: { action: "login" | "register" | "forgot" }) {
   const host = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("Memuat verifikasi Cloudflare…");

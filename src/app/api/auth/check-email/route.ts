@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, getSupabaseAdminConfig } from "@/lib/supabase/admin";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
+import { verifyTurnstileToken } from "@/lib/security/turnstile";
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,9 +22,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email } = await req.json().catch(() => ({}));
+    const { email, token } = await req.json().catch(() => ({}));
     if (!email || typeof email !== "string" || email.length > 120) {
       return NextResponse.json({ exists: false, error: "Email wajib diisi" }, { status: 400 });
+    }
+
+    const turnstile = await verifyTurnstileToken({
+      token,
+      expectedAction: "forgot",
+      expectedHostname: req.nextUrl.hostname,
+    });
+    if (!turnstile.ok) {
+      return NextResponse.json(
+        { exists: false, error: turnstile.error || "Verifikasi gagal." },
+        { status: turnstile.status || 403 }
+      );
     }
 
     const cleanEmail = email.trim().toLowerCase();

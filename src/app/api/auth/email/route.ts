@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
+import { getSupabaseAdminConfig } from "@/lib/supabase/admin";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
+import { verifyTurnstileToken } from "@/lib/security/turnstile";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { logUserActivity } from "@/lib/security/activity-logger";
 
@@ -18,19 +19,15 @@ export async function POST(req: NextRequest) {
   if (!["login", "register"].includes(action) || typeof email !== "string" || typeof password !== "string" ||
       !email.trim() || !password || (action === "register" && (typeof name !== "string" || !name.trim())))
     return reject("Lengkapi data akun.", 400);
-  if (typeof token !== "string" || !token.trim() || token.length > 2048)
-    return reject("Selesaikan verifikasi Cloudflare terlebih dahulu.", 400);
-  const secret = readServerEnv("TURNSTILE_SECRET_KEY");
-  if (!secret) return reject("Layanan verifikasi belum tersedia.", 503);
+  const turnstile = await verifyTurnstileToken({
+    token,
+    expectedAction: action,
+    expectedHostname: req.nextUrl.hostname,
+  });
+  if (!turnstile.ok) {
+    return reject(turnstile.error || "Verifikasi gagal.", turnstile.status || 403);
+  }
   try {
-    const verification = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST", body: new URLSearchParams({ secret, response: token }),
-      signal: AbortSignal.timeout(8000), cache: "no-store",
-    });
-    if (!verification.ok) return reject("Cloudflare tidak dapat dihubungi. Coba lagi.", 503);
-    const result = await verification.json();
-    if (result.success !== true || result.action !== action || result.hostname !== req.nextUrl.hostname)
-      return reject("Verifikasi gagal atau kedaluwarsa. Silakan coba lagi.", 403);
     if (isKnownAdminEmail(email)) return reject("Akun administrator wajib masuk melalui Google.", 403);
 
     const { supabaseUrl, anonKey } = getSupabaseAdminConfig();
