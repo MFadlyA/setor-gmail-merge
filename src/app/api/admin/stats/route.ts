@@ -89,7 +89,7 @@ export async function GET(req: NextRequest) {
           .range(from, to)
       ),
       supabaseAdmin
-        .from("setor_categories")
+        .from("deposit_categories")
         .select("*"),
       supabaseAdmin
         .from("app_settings")

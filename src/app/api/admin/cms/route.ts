@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
 
     // Also get categories
     const { data: categories } = await supabaseAdmin
-      .from("setor_categories")
+      .from("deposit_categories")
       .select("*")
       .order("id");
 
@@ -196,11 +196,11 @@ export async function POST(req: NextRequest) {
     if (writeError) throw writeError;
     if (!written) return conflict();
 
-    // 2. Synchronize prices to setor_categories
+    // 2. Synchronize prices to deposit_categories
     let categorySyncFailed = false;
     if (fullConfig.price_per_gmail) {
       const { error } = await supabaseAdmin
-        .from("setor_categories")
+        .from("deposit_categories")
         .update({
           price: Number(fullConfig.price_per_gmail),
           updated_at: new Date().toISOString(),
@@ -211,7 +211,7 @@ export async function POST(req: NextRequest) {
 
     if (fullConfig.price_bebas) {
       const { error } = await supabaseAdmin
-        .from("setor_categories")
+        .from("deposit_categories")
         .update({
           price: Number(fullConfig.price_bebas),
           updated_at: new Date().toISOString(),
