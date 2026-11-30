@@ -47,9 +47,20 @@ import {
   DanaLiquidityPanel,
   type DanaLiquidityMetrics,
 } from "@/components/admin/transactions/dana-liquidity-panel";
+import dynamic from "next/dynamic";
 import { adminFetch } from "@/lib/api-client";
 import { Button } from "@/components/admin/ui/button";
-import { LineChart9, type ChartPoint } from "@/components/admin/ui/demo";
+import type { ChartPoint } from "@/components/admin/ui/demo";
+
+const LineChart9 = dynamic(
+  () => import("@/components/admin/ui/demo").then((m) => m.LineChart9),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-80 w-full rounded-2xl border border-zinc-800/80 bg-zinc-900/40 animate-pulse" />
+    ),
+  }
+);
 import { GrowthInsightsPanel } from "@/components/admin/dashboard/growth-insights-panel";
 import { UsersTab } from "@/components/admin/dashboard/users-tab";
 import {
