@@ -677,11 +677,18 @@ export async function executeUserWithdrawal(
 
   const mdaCheck = await checkMdaBalance();
   if (mdaCheck.ok && typeof mdaCheck.balanceIdr === "number" && mdaCheck.balanceIdr < cleanNet) {
-    await safeUpdateWithdrawal(wdId, {
-      dana_response_code: "MDA_INSUFFICIENT",
-      dana_response_message: "Saldo MDA di bawah nominal penarikan; dialihkan ke antrean Admin",
-      updated_at: new Date().toISOString(),
-    });
+    const updatedMdaPrecheck = await safeUpdateWithdrawal(
+      wdId,
+      {
+        dana_response_code: "MDA_INSUFFICIENT",
+        dana_response_message: "Saldo MDA di bawah nominal penarikan; dialihkan ke antrean Admin",
+        updated_at: new Date().toISOString(),
+      },
+      "processing"
+    );
+    if (!updatedMdaPrecheck) {
+      console.warn("[AUTO_DISBURSE_MDA_PRECHECK_UPDATE_FAILED]", { withdrawalId: wdId });
+    }
 
     await supabaseAdmin.from("transactions").insert({
       user_id: userId,
@@ -709,11 +716,49 @@ export async function executeUserWithdrawal(
   }
 
   const partnerRefNo = generateDeterministicWithdrawalRefNo(wdId, 1);
-  await safeUpdateWithdrawal(wdId, {
-    dana_partner_reference_no: partnerRefNo,
-    dana_response_code: "DISBURSING",
-    updated_at: new Date().toISOString(),
-  });
+  const markedDisbursing = await safeUpdateWithdrawal(
+    wdId,
+    {
+      dana_partner_reference_no: partnerRefNo,
+      dana_response_code: "DISBURSING",
+      updated_at: new Date().toISOString(),
+    },
+    "processing"
+  );
+
+  if (!markedDisbursing) {
+    console.error("[AUTO_DISBURSE_CLAIM_FAILED]", { withdrawalId: wdId, partnerRefNo });
+    runInBackground(() =>
+      sendAdminMessage(
+        `🚨 <b>CRITICAL: Gagal Menyimpan Referensi Sebelum Auto-Disburse</b>\n` +
+          `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+          `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+          `Pencairan otomatis dibatalkan &amp; ditahan di antrean Admin demi keamanan.`
+      )
+    );
+    await supabaseAdmin.from("transactions").insert({
+      user_id: userId,
+      type: "withdrawal",
+      amount: requestedAmount,
+      title: "Penarikan Saldo DANA",
+      description: `DANA ${phoneCheck.cleaned} a/n ${verifiedCustomerName}`,
+      status: "pending",
+      reference_id: wdId,
+    });
+    return {
+      status: 200,
+      payload: {
+        success: true,
+        id: wdId,
+        status: "processing",
+        autoDisbursed: false,
+        requiresAdminApproval: true,
+        customerName: verifiedCustomerName,
+        netAmount: cleanNet,
+        taxFee: authoritativeTax,
+      },
+    };
+  }
 
   const disburseRes = await disburseToDana({
     partnerReferenceNo: partnerRefNo,
@@ -726,19 +771,40 @@ export async function executeUserWithdrawal(
   const finishIso = new Date().toISOString();
 
   if (disburseRes.outcome === "SUCCESS") {
-    await safeUpdateWithdrawal(wdId, {
-      status: "success",
-      processed_at: finishIso,
-      updated_at: finishIso,
-      dana_partner_reference_no: partnerRefNo,
-      dana_reference_no: disburseRes.referenceNo || null,
-      dana_response_code: disburseRes.responseCode,
-      dana_response_message: disburseRes.responseMessage,
-      dana_checked_at: finishIso,
-      admin_note: disburseRes.inconsistentFlag
-        ? "Cair otomatis (4043818 Inconsistent Request — verifikasi di portal DANA)"
-        : "Cair otomatis via DANA Disbursement",
-    });
+    const updatedSuccess = await safeUpdateWithdrawal(
+      wdId,
+      {
+        status: "success",
+        processed_at: finishIso,
+        updated_at: finishIso,
+        dana_partner_reference_no: partnerRefNo,
+        dana_reference_no: disburseRes.referenceNo || null,
+        dana_response_code: disburseRes.responseCode,
+        dana_response_message: disburseRes.responseMessage,
+        dana_checked_at: finishIso,
+        admin_note: disburseRes.inconsistentFlag
+          ? "Cair otomatis (4043818 Inconsistent Request — verifikasi di portal DANA)"
+          : "Cair otomatis via DANA Disbursement",
+      },
+      "processing"
+    );
+
+    if (!updatedSuccess) {
+      console.error("[AUTO_DISBURSE_SUCCESS_DB_UPDATE_FAILED]", {
+        withdrawalId: wdId,
+        partnerRefNo,
+        referenceNo: disburseRes.referenceNo,
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Auto-Disburse DANA Sukses Tetapi Update DB Gagal</b>\n` +
+            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(requestedAmount)}</b> (net ${formatRupiah(cleanNet)})\n` +
+            `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+            `Segera cek status baris WD di database agar tidak terjadi refund ganda.`
+        )
+      );
+    }
 
     await supabaseAdmin.from("transactions").insert({
       user_id: userId,
@@ -752,7 +818,7 @@ export async function executeUserWithdrawal(
 
     await logAuditEvent({
       event: "WITHDRAWAL_STATUS_CHANGE",
-      severity: "INFO",
+      severity: updatedSuccess ? "INFO" : "CRITICAL",
       actorId: userId,
       actorEmail: userEmail || null,
       targetId: wdId,
@@ -767,6 +833,7 @@ export async function executeUserWithdrawal(
         referenceNo: disburseRes.referenceNo,
         responseCode: disburseRes.responseCode,
         customerName: verifiedCustomerName,
+        dbUpdateSucceeded: updatedSuccess,
       },
     });
 
@@ -795,12 +862,31 @@ export async function executeUserWithdrawal(
   }
 
   if (disburseRes.outcome === "MDA_INSUFFICIENT") {
-    await safeUpdateWithdrawal(wdId, {
-      dana_partner_reference_no: null,
-      dana_response_code: disburseRes.responseCode,
-      dana_response_message: "Menunggu pengisian saldo MDA / persetujuan Admin [attempt:1]",
-      updated_at: finishIso,
-    });
+    const updatedMda = await safeUpdateWithdrawal(
+      wdId,
+      {
+        dana_partner_reference_no: null,
+        dana_response_code: disburseRes.responseCode,
+        dana_response_message: "Menunggu pengisian saldo MDA / persetujuan Admin [attempt:1]",
+        updated_at: finishIso,
+      },
+      "processing"
+    );
+
+    if (!updatedMda) {
+      console.error("[AUTO_DISBURSE_MDA_DB_UPDATE_FAILED]", {
+        withdrawalId: wdId,
+        partnerRefNo,
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `⚠️ <b>WARNING: Gagal Update Status MDA_INSUFFICIENT di DB</b>\n` +
+            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `Cek manual baris WD agar tidak tertinggal dalam marker DISBURSING.`
+        )
+      );
+    }
 
     await supabaseAdmin.from("transactions").insert({
       user_id: userId,
@@ -827,13 +913,34 @@ export async function executeUserWithdrawal(
   }
 
   if (disburseRes.outcome === "PENDING_RECONCILE") {
-    await safeUpdateWithdrawal(wdId, {
-      dana_partner_reference_no: partnerRefNo,
-      dana_response_code: disburseRes.responseCode,
-      dana_response_message: disburseRes.responseMessage,
-      dana_checked_at: finishIso,
-      updated_at: finishIso,
-    });
+    const updatedPending = await safeUpdateWithdrawal(
+      wdId,
+      {
+        dana_partner_reference_no: partnerRefNo,
+        dana_response_code: disburseRes.responseCode,
+        dana_response_message: disburseRes.responseMessage,
+        dana_checked_at: finishIso,
+        updated_at: finishIso,
+      },
+      "processing"
+    );
+
+    if (!updatedPending) {
+      console.error("[AUTO_DISBURSE_PENDING_DB_UPDATE_FAILED]", {
+        withdrawalId: wdId,
+        partnerRefNo,
+        responseCode: disburseRes.responseCode,
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Gagal Menyimpan Status PENDING_RECONCILE ke DB</b>\n` +
+            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+            `• Ref: <code>${escapeHtml(partnerRefNo)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `Segera jalankan rekonsiliasi DANA manual untuk WD ini.`
+        )
+      );
+    }
 
     await supabaseAdmin.from("transactions").insert({
       user_id: userId,
@@ -867,27 +974,116 @@ export async function executeUserWithdrawal(
     };
   }
 
-  const transitioned = await safeUpdateWithdrawal(
-    wdId,
+  // DEF_FAILED: atomically reject + refund so a refund failure NEVER leaves status=`rejected` with lost funds
+  const failAdminNote = `Gagal cair otomatis DANA (${disburseRes.responseCode})`;
+  let rejectAndRefundHandled = false;
+  let transitioned = false;
+
+  const { data: atomicRejectRows, error: atomicRejectErr } = await supabaseAdmin.rpc(
+    "reject_and_refund_withdrawal_atomic",
     {
-      status: "rejected",
-      updated_at: finishIso,
-      dana_partner_reference_no: partnerRefNo,
-      dana_response_code: disburseRes.responseCode,
-      dana_response_message: disburseRes.responseMessage,
-      dana_checked_at: finishIso,
-      admin_note: `Gagal cair otomatis DANA (${disburseRes.responseCode})`,
-    },
-    "processing"
+      p_withdrawal_id: wdId,
+      p_user_id: userId,
+      p_amount: requestedAmount,
+      p_partner_ref: partnerRefNo,
+      p_response_code: disburseRes.responseCode,
+      p_response_message: disburseRes.responseMessage,
+      p_admin_note: failAdminNote,
+    }
   );
 
-  if (transitioned) {
-    await atomicRefundWithdrawal({
-      withdrawalId: wdId,
-      userId,
-      amount: requestedAmount,
-    });
+  if (!atomicRejectErr && Array.isArray(atomicRejectRows) && atomicRejectRows.length > 0) {
+    rejectAndRefundHandled = true;
+    const row = atomicRejectRows[0] as { transitioned?: boolean; refunded?: boolean };
+    transitioned = Boolean(row.transitioned);
+  }
 
+  if (!rejectAndRefundHandled) {
+    // Fallback when `reject_and_refund_withdrawal_atomic` migration has not yet been applied:
+    // Refund FIRST while status remains `processing`; only mark `rejected` AFTER refund succeeds.
+    try {
+      await atomicRefundWithdrawal({
+        withdrawalId: wdId,
+        userId,
+        amount: requestedAmount,
+      });
+    } catch (refundErr) {
+      console.error("[AUTO_DISBURSE_DEF_FAILED_REFUND_ERROR]", {
+        withdrawalId: wdId,
+        userId,
+        amount: requestedAmount,
+        responseCode: disburseRes.responseCode,
+        error: refundErr instanceof Error ? refundErr.message : String(refundErr),
+      });
+
+      // Keep status as `processing` so cron/admin recovery can still pick it up
+      await safeUpdateWithdrawal(
+        wdId,
+        {
+          dana_partner_reference_no: partnerRefNo,
+          dana_response_code: "REFUND_FAILED",
+          dana_response_message: `Disburse gagal (${disburseRes.responseCode}), refund otomatis gagal — butuh pemulihan`,
+          dana_checked_at: finishIso,
+          updated_at: finishIso,
+          admin_note: `CRITICAL: Disburse gagal (${disburseRes.responseCode}) & refund gagal — status ditahan di processing`,
+        },
+        "processing"
+      );
+
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Disburse Gagal &amp; Refund Gagal (Status Ditahan)</b>\n` +
+            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+            `• User ID: <code>${escapeHtml(userId)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `• Kode DANA: <code>${escapeHtml(disburseRes.responseCode)}</code>\n` +
+            `Status WD DITAHAN di <code>processing</code> (bukan rejected) agar saldo tidak hilang permanen. Segera pulihkan/rekonsiliasi.`
+        )
+      );
+
+      return {
+        status: 500,
+        payload: {
+          success: false,
+          code: "REFUND_RECOVERY_PENDING",
+          error:
+            "Pencairan ditolak DANA dan pengembalian saldo otomatis sedang menunggu pemulihan sistem. Admin telah diberi notifikasi.",
+        },
+      };
+    }
+
+    transitioned = await safeUpdateWithdrawal(
+      wdId,
+      {
+        status: "rejected",
+        updated_at: finishIso,
+        dana_partner_reference_no: partnerRefNo,
+        dana_response_code: disburseRes.responseCode,
+        dana_response_message: disburseRes.responseMessage,
+        dana_checked_at: finishIso,
+        admin_note: failAdminNote,
+      },
+      "processing"
+    );
+
+    if (!transitioned) {
+      console.error("[AUTO_DISBURSE_REJECT_STATUS_UPDATE_FAILED_AFTER_REFUND]", {
+        withdrawalId: wdId,
+        userId,
+        amount: requestedAmount,
+      });
+      runInBackground(() =>
+        sendAdminMessage(
+          `🚨 <b>CRITICAL: Refund Sukses Tetapi Update Status ke Rejected Gagal</b>\n` +
+            `• WD ID: <code>${escapeHtml(wdId)}</code>\n` +
+            `• Nominal: <b>${formatRupiah(requestedAmount)}</b>\n` +
+            `Segera cek baris WD agar status sinkron dengan refund yang sudah masuk.`
+        )
+      );
+    }
+  }
+
+  if (transitioned) {
     notifyUserWithdrawalResult({
       userId,
       withdrawalId: wdId,
