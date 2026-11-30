@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { validateCsrf } from "@/lib/security/csrf";
-import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
+import { checkRateLimit, checkRateLimitByKey, getClientIp } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
 import { sanitizeErrorMessage } from "@/lib/security";
@@ -43,6 +43,19 @@ async function authenticateUser(req: NextRequest) {
       response: NextResponse.json(
         { success: false, error: "Akses ditolak: Sesi login tidak sah atau kedaluwarsa." },
         { status: 401 }
+      ),
+    };
+  }
+
+  if (
+    authData.user.banned_until &&
+    new Date(authData.user.banned_until).getTime() > Date.now()
+  ) {
+    return {
+      user: null,
+      response: NextResponse.json(
+        { success: false, error: "Akun Anda sedang diblokir oleh Administrator." },
+        { status: 403 }
       ),
     };
   }
@@ -97,12 +110,23 @@ export async function POST(req: NextRequest) {
   const auth = await authenticateUser(req);
   if (!auth.user) return auth.response!;
 
+  const userRl = checkRateLimitByKey(`tg_link_user:${auth.user.id}`, {
+    maxRequests: 6,
+    windowMs: 10 * 60_000,
+  });
+  if (!userRl.success) {
+    return NextResponse.json(
+      { success: false, error: "Terlalu banyak percobaan kode untuk akun ini. Tunggu beberapa menit." },
+      { status: 429, headers: { "Retry-After": String(userRl.retryAfterSeconds) } }
+    );
+  }
+
   try {
     const body = await req.json().catch(() => null);
-    const code = typeof body?.code === "string" ? body.code.trim() : "";
-    if (!/^\d{6}$/.test(code)) {
+    const code = typeof body?.code === "string" ? body.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9]{6,10}$/.test(code)) {
       return NextResponse.json(
-        { success: false, error: "Kode harus terdiri dari 6 digit angka." },
+        { success: false, error: "Kode penghubung harus terdiri dari 8 karakter huruf/angka dari bot." },
         { status: 400 }
       );
     }
@@ -121,8 +145,8 @@ export async function POST(req: NextRequest) {
 
     const nowIso = new Date().toISOString();
 
-    // Ensure Telegram chat isn't bound to another account (unique constraint)
-    await supabaseAdmin
+    // Ensure Telegram chat isn't bound to another account (unique constraint) and capture prior owner for audit
+    const { data: detachedProfiles } = await supabaseAdmin
       .from("profiles")
       .update({
         telegram_chat_id: null,
@@ -130,7 +154,10 @@ export async function POST(req: NextRequest) {
         updated_at: nowIso,
       })
       .eq("telegram_chat_id", chatId)
-      .neq("id", auth.user.id);
+      .neq("id", auth.user.id)
+      .select("id, email");
+
+    const wasReassigned = Array.isArray(detachedProfiles) && detachedProfiles.length > 0;
 
     const { data: updatedProfile, error: updateErr } = await supabaseAdmin
       .from("profiles")
@@ -155,13 +182,16 @@ export async function POST(req: NextRequest) {
 
     await logAuditEvent({
       event: "TELEGRAM_LINK_CHANGE",
-      severity: "INFO",
+      severity: wasReassigned ? "WARNING" : "INFO",
       actorId: auth.user.id,
       actorEmail: auth.user.email,
       targetId: auth.user.id,
       ip: getClientIp(req),
       country: req.headers.get("cf-ipcountry") || null,
-      details: { action: "LINK" },
+      details: {
+        action: wasReassigned ? "LINK_REASSIGNED" : "LINK",
+        previousOwnerIds: wasReassigned ? detachedProfiles.map((p) => p.id) : undefined,
+      },
     });
 
     await logUserActivity({
@@ -173,16 +203,19 @@ export async function POST(req: NextRequest) {
       ip: getClientIp(req),
       country: req.headers.get("cf-ipcountry") || null,
       userAgent: req.headers.get("user-agent") || null,
-      details: { telegram_chat_id: chatId },
+      details: { telegram_chat_id: chatId, reassigned: wasReassigned },
     });
 
     const displayName = escapeHtml(
       updatedProfile?.name || auth.user.email?.split("@")[0] || "Pengguna"
     );
+    const reassignNotice = wasReassigned
+      ? `\n⚠️ <i>Tautan pada akun website sebelumnya otomatis diputus.</i>`
+      : "";
     runInBackground(() =>
       sendBotMessage(
         chatId,
-        `✅ Akun website terhubung: <b>${displayName}</b>. Ketik /status untuk melihat setoranmu.`
+        `✅ Akun website terhubung: <b>${displayName}</b>. Ketik /status untuk melihat setoranmu.${reassignNotice}`
       )
     );
 

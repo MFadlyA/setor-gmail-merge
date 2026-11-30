@@ -56,14 +56,15 @@ export function TelegramLinkCard() {
 
   const handleLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!/^\d{6}$/.test(code) || isSubmitting) return;
+    const cleanCode = code.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,10}$/.test(cleanCode) || isSubmitting) return;
 
     setIsSubmitting(true);
     try {
       const res = await adminFetch("/api/user/telegram/link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code: cleanCode }),
       });
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
@@ -243,24 +244,26 @@ export function TelegramLinkCard() {
                 </a>{" "}
                 lalu tap <b>Start</b>.
               </p>
-              <p>2. Masukkan 6 digit kode dari bot.</p>
+              <p>2. Masukkan kode penghubung (8 karakter) dari bot.</p>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
                 type="text"
-                inputMode="numeric"
-                maxLength={6}
+                autoCapitalize="characters"
+                maxLength={8}
                 value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="Contoh: 123456"
-                aria-label="Kode 6 digit Telegram"
+                onChange={(e) =>
+                  setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8))
+                }
+                placeholder="Contoh: A7K9M2XP"
+                aria-label="Kode penghubung Telegram"
                 className="flex-1 rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-sm font-mono tracking-widest text-white placeholder:text-zinc-500 placeholder:tracking-normal placeholder:font-sans focus:border-sky-500/60 focus:outline-none"
               />
               <Button
                 type="submit"
                 size="md"
-                disabled={!/^\d{6}$/.test(code) || isSubmitting}
+                disabled={!/^[A-Z0-9]{6,10}$/.test(code.trim()) || isSubmitting}
                 className="bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-bold rounded-xl px-5 cursor-pointer disabled:opacity-50"
               >
                 {isSubmitting ? "Menghubungkan..." : "Hubungkan"}

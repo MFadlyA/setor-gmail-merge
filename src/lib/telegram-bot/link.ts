@@ -8,10 +8,17 @@ export interface LinkedTelegramProfile {
   notify_telegram: boolean;
 }
 
-function generateSixDigitCode(): string {
-  const arr = new Uint32Array(1);
-  crypto.getRandomValues(arr);
-  return String(arr[0] % 1_000_000).padStart(6, "0");
+const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 unambiguous chars (40-bit entropy at length 8)
+const LINK_CODE_LENGTH = 8;
+
+function generateLinkCode(): string {
+  const bytes = new Uint8Array(LINK_CODE_LENGTH);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < LINK_CODE_LENGTH; i++) {
+    out += LINK_CODE_ALPHABET[bytes[i] & 31];
+  }
+  return out;
 }
 
 export async function issueLinkCode(
@@ -46,7 +53,7 @@ export async function issueLinkCode(
     const expiresAt = new Date(Date.now() + LINK_CODE_TTL_MS).toISOString();
 
     for (let attempt = 0; attempt < 5; attempt++) {
-      const code = generateSixDigitCode();
+      const code = generateLinkCode();
       const { error: insErr } = await supabaseAdmin
         .from("telegram_link_codes")
         .insert({ code, chat_id: chatId, expires_at: expiresAt });
@@ -71,14 +78,15 @@ export async function issueLinkCode(
 }
 
 export async function consumeLinkCode(code: string): Promise<string | null> {
-  if (!/^\d{6}$/.test(code)) return null;
+  const cleanCode = String(code || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{6,10}$/.test(cleanCode)) return null;
   const nowIso = new Date().toISOString();
 
   try {
     const { data, error } = await supabaseAdmin
       .from("telegram_link_codes")
       .delete()
-      .eq("code", code)
+      .eq("code", cleanCode)
       .gt("expires_at", nowIso)
       .select("chat_id");
 
