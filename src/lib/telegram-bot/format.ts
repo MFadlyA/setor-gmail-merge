@@ -1,6 +1,8 @@
 import {
   isAcceptedDepositStatus,
-  isIssueDepositStatus,
+  isDepositLivePending,
+  isDepositProblematic,
+  isIssueCheckStatus,
   isPendingDepositStatus,
   isRejectedDepositStatus,
 } from "@/lib/mock-data";
@@ -74,17 +76,33 @@ export function getWibHourNow(): number {
   return new Date(Date.now() + WIB_OFFSET_MS).getUTCHours();
 }
 
-export function depositStatusLabel(status?: string | null): string {
+export function depositStatusLabel(
+  status?: string | null,
+  checkStatus?: string | null
+): string {
   if (isAcceptedDepositStatus(status)) return "Diterima";
-  if (isPendingDepositStatus(status)) return "Dicek";
   if (isRejectedDepositStatus(status)) return "Ditolak";
-  if (isIssueDepositStatus(status)) return "Butuh Tindakan";
+  if (isDepositLivePending(status, checkStatus)) return "Menunggu Persetujuan";
+  if (isDepositProblematic(status, checkStatus)) return "Butuh Tindakan";
+  if (isPendingDepositStatus(status)) return "Dicek";
   return "Dicek";
 }
 
-export function depositIssueHint(status?: string | null): string | null {
-  if (!isIssueDepositStatus(status)) return null;
-  const s = String(status || "").toLowerCase().trim();
+export function depositIssueHint(
+  status?: string | null,
+  checkStatus?: string | null
+): string | null {
+  if (isDepositLivePending(status, checkStatus)) {
+    return "hasil cek bot: Live — menunggu admin";
+  }
+  if (!isDepositProblematic(status, checkStatus)) return null;
+  const s = (
+    isPendingDepositStatus(status) && isIssueCheckStatus(checkStatus)
+      ? String(checkStatus || "")
+      : String(status || "")
+  )
+    .toLowerCase()
+    .trim();
   if (s === "need_2fa") return "butuh 2FA — lengkapi di web";
   if (s === "need_phone_verify") return "butuh verifikasi nomor HP — cek di web";
   if (s === "captcha_checkpoint") return "terkena captcha/checkpoint — cek di web";

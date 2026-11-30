@@ -12,8 +12,8 @@ import { AUTO_DISBURSE_MAX_AMOUNT, inquireDanaAccount } from "@/lib/dana/disburs
 import { executeUserWithdrawal } from "@/lib/dana/execute-withdrawal";
 import {
   isAcceptedDepositStatus,
-  isIssueDepositStatus,
-  isPendingDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
   isRejectedDepositStatus,
 } from "@/lib/mock-data";
 import {
@@ -1031,7 +1031,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       const [depRes, walletRes, lastWdRes] = await Promise.all([
         supabaseAdmin
           .from("deposits")
-          .select("gmail, status, updated_at, created_at")
+          .select("gmail, status, check_status, updated_at, created_at")
           .eq("user_id", profile.id)
           .order("created_at", { ascending: false })
           .limit(5000),
@@ -1056,15 +1056,15 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
       for (const d of deposits) {
         if (isAcceptedDepositStatus(d.status)) acceptedCount++;
-        else if (isPendingDepositStatus(d.status)) pendingCount++;
+        else if (isDepositPendingQueue(d.status, d.check_status)) pendingCount++;
         else if (isRejectedDepositStatus(d.status)) rejectedCount++;
-        else if (isIssueDepositStatus(d.status)) issueCount++;
+        else if (isDepositProblematic(d.status, d.check_status)) issueCount++;
         else pendingCount++;
       }
 
       const recentLines = deposits.slice(0, 5).map((d) => {
-        const label = depositStatusLabel(d.status);
-        const hint = depositIssueHint(d.status);
+        const label = depositStatusLabel(d.status, d.check_status);
+        const hint = depositIssueHint(d.status, d.check_status);
         const ts = formatWib(d.updated_at || d.created_at);
         const hintSuffix = hint ? ` — <i>${escapeHtml(hint)}</i>` : "";
         return `• <code>${escapeHtml(d.gmail)}</code> — <b>${label}</b>${hintSuffix} (${ts})`;
@@ -1104,7 +1104,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
       const [depRes, wdRes] = await Promise.all([
         supabaseAdmin
           .from("deposits")
-          .select("gmail, amount, status, created_at")
+          .select("gmail, amount, status, check_status, created_at")
           .eq("user_id", profile.id)
           .order("created_at", { ascending: false })
           .limit(5),
@@ -1121,7 +1121,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
 
       for (const d of depRes.error ? [] : depRes.data || []) {
         const ts = Date.parse(String(d.created_at || "")) || 0;
-        const label = depositStatusLabel(d.status);
+        const label = depositStatusLabel(d.status, d.check_status);
         combined.push({
           ts,
           line: `📥 Setor <code>${escapeHtml(d.gmail)}</code> • ${formatRupiah(

@@ -2,9 +2,11 @@ import { fetchAllRows, readServerEnv, supabaseAdmin } from "@/lib/supabase/admin
 import { AUTO_DISBURSE_MAX_AMOUNT, checkMdaBalance } from "@/lib/dana/disbursement";
 import {
   ACCEPTED_DEPOSIT_STATUSES,
+  ISSUE_CHECK_STATUSES,
   ISSUE_DEPOSIT_STATUSES,
   PENDING_DEPOSIT_STATUSES,
   REJECTED_DEPOSIT_STATUSES,
+  getCheckStatusMeta,
 } from "@/lib/mock-data";
 import {
   getAdminChatId,
@@ -114,16 +116,16 @@ export async function buildDaySummary(range: {
           .from("deposits")
           .select("amount")
           .in("status", [...ACCEPTED_DEPOSIT_STATUSES])
-          .gte("checked_at", range.startIso)
-          .lt("checked_at", range.endIso)
+          .gte("updated_at", range.startIso)
+          .lt("updated_at", range.endIso)
           .limit(5000),
       "amount"
     ),
     safeCountDeposits((q) =>
       q
         .in("status", [...REJECTED_DEPOSIT_STATUSES])
-        .gte("checked_at", range.startIso)
-        .lt("checked_at", range.endIso)
+        .gte("updated_at", range.startIso)
+        .lt("updated_at", range.endIso)
     ),
     safeSumRows(
       () =>
@@ -159,8 +161,16 @@ export async function buildDaySummary(range: {
         return 0;
       }
     })(),
-    safeCountDeposits((q) => q.in("status", [...PENDING_DEPOSIT_STATUSES])),
-    safeCountDeposits((q) => q.in("status", [...ISSUE_DEPOSIT_STATUSES])),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...PENDING_DEPOSIT_STATUSES])
+        .not("check_status", "in", `(${ISSUE_CHECK_STATUSES.join(",")})`)
+    ),
+    safeCountDeposits((q) =>
+      q.or(
+        `status.in.(${ISSUE_DEPOSIT_STATUSES.join(",")}),and(status.in.(${PENDING_DEPOSIT_STATUSES.join(",")}),check_status.in.(${ISSUE_CHECK_STATUSES.join(",")}))`
+      )
+    ),
     (async () => {
       try {
         const { count, error } = await supabaseAdmin
@@ -263,11 +273,16 @@ export async function buildPendingDepositsInteractive(): Promise<{
   markup?: InlineKeyboardMarkup;
 }> {
   const [totalPending, rowsRes] = await Promise.all([
-    safeCountDeposits((q) => q.in("status", [...PENDING_DEPOSIT_STATUSES])),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...PENDING_DEPOSIT_STATUSES])
+        .not("check_status", "in", `(${ISSUE_CHECK_STATUSES.join(",")})`)
+    ),
     supabaseAdmin
       .from("deposits")
-      .select("id, gmail, category_id, amount, created_at")
+      .select("id, gmail, category_id, amount, check_status, created_at")
       .in("status", [...PENDING_DEPOSIT_STATUSES])
+      .not("check_status", "in", `(${ISSUE_CHECK_STATUSES.join(",")})`)
       .order("created_at", { ascending: true })
       .limit(10),
   ]);
@@ -282,7 +297,9 @@ export async function buildPendingDepositsInteractive(): Promise<{
     const cat = escapeHtml(categoryLabel(d.category_id));
     const amt = formatRupiah(Number(d.amount) || 0);
     const time = formatWib(d.created_at);
-    return `${idx + 1}. <code>${gmail}</code> • ${cat} • ${amt} • ${time}`;
+    const cs = String((d as { check_status?: string | null }).check_status || "").toLowerCase().trim();
+    const csTag = cs && cs !== "pending" ? ` • <b>${escapeHtml(getCheckStatusMeta(cs).label)}</b>` : "";
+    return `${idx + 1}. <code>${gmail}</code> • ${cat} • ${amt}${csTag} • ${time}`;
   });
 
   const keyboardRows: InlineKeyboardMarkup["inline_keyboard"] = rows.map((d, idx) => [
@@ -319,8 +336,16 @@ export async function buildAdminAntreanText(): Promise<string> {
     todayAccepted,
     todayRejected,
   ] = await Promise.all([
-    safeCountDeposits((q) => q.in("status", [...PENDING_DEPOSIT_STATUSES])),
-    safeCountDeposits((q) => q.in("status", [...ISSUE_DEPOSIT_STATUSES])),
+    safeCountDeposits((q) =>
+      q
+        .in("status", [...PENDING_DEPOSIT_STATUSES])
+        .not("check_status", "in", `(${ISSUE_CHECK_STATUSES.join(",")})`)
+    ),
+    safeCountDeposits((q) =>
+      q.or(
+        `status.in.(${ISSUE_DEPOSIT_STATUSES.join(",")}),and(status.in.(${PENDING_DEPOSIT_STATUSES.join(",")}),check_status.in.(${ISSUE_CHECK_STATUSES.join(",")}))`
+      )
+    ),
     (async () => {
       try {
         const { count, error } = await supabaseAdmin
@@ -347,26 +372,29 @@ export async function buildAdminAntreanText(): Promise<string> {
     safeCountDeposits((q) =>
       q
         .in("status", [...PENDING_DEPOSIT_STATUSES])
+        .not("check_status", "in", `(${ISSUE_CHECK_STATUSES.join(",")})`)
         .gte("created_at", today.startIso)
         .lt("created_at", today.endIso)
     ),
     safeCountDeposits((q) =>
       q
-        .in("status", [...ISSUE_DEPOSIT_STATUSES])
+        .or(
+          `status.in.(${ISSUE_DEPOSIT_STATUSES.join(",")}),and(status.in.(${PENDING_DEPOSIT_STATUSES.join(",")}),check_status.in.(${ISSUE_CHECK_STATUSES.join(",")}))`
+        )
         .gte("updated_at", today.startIso)
         .lt("updated_at", today.endIso)
     ),
     safeCountDeposits((q) =>
       q
         .in("status", [...ACCEPTED_DEPOSIT_STATUSES])
-        .gte("checked_at", today.startIso)
-        .lt("checked_at", today.endIso)
+        .gte("updated_at", today.startIso)
+        .lt("updated_at", today.endIso)
     ),
     safeCountDeposits((q) =>
       q
         .in("status", [...REJECTED_DEPOSIT_STATUSES])
-        .gte("checked_at", today.startIso)
-        .lt("checked_at", today.endIso)
+        .gte("updated_at", today.startIso)
+        .lt("updated_at", today.endIso)
     ),
   ]);
 

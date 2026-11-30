@@ -205,6 +205,7 @@ async function lookupKnownLiveEmails(normalizedEmails: string[]): Promise<Set<st
         .in("status", [
           "diterima",
           "pending",
+          "checking",
           "dicek",
           "accepted",
           "need_2fa",

@@ -270,14 +270,13 @@ export async function adminBotUpdateDepositStatus(params: {
     };
   }
 
-  const canonicalStatus = action === "accept" ? "diterima" : "ditolak";
+  const canonicalStatus = action === "accept" ? "accepted" : "rejected";
   const nowStr = new Date().toISOString();
 
   const { data: updatedRows, error: updErr } = await supabaseAdmin
     .from("deposits")
     .update({
       status: canonicalStatus,
-      checked_at: nowStr,
       updated_at: nowStr,
     })
     .eq("id", depositId)
@@ -293,7 +292,7 @@ export async function adminBotUpdateDepositStatus(params: {
 
   const rewardAmount = Number(deposit.amount) || 1500;
 
-  if (canonicalStatus === "diterima") {
+  if (canonicalStatus === "accepted") {
     // Compare-and-swap wallet credit loop (prevents concurrent balance overwrite)
     for (let attempt = 0; attempt < 5; attempt++) {
       const { data: wallet } = await supabaseAdmin
@@ -359,7 +358,7 @@ export async function adminBotUpdateDepositStatus(params: {
   return {
     ok: true,
     html:
-      canonicalStatus === "diterima"
+      canonicalStatus === "accepted"
         ? `✅ <b>Setoran Diterima!</b>\nGmail <code>${escapeHtml(
             deposit.gmail
           )}</code> diterima (+<b>${formatRupiah(rewardAmount)}</b> ke saldo user).`
