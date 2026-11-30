@@ -22,14 +22,15 @@ export interface DepositStatusAuditItem {
 
 function normalizeCheckRow(row: Record<string, any>, idx: number): DepositCheckTimelineItem {
   const stageRaw =
+    row.source ??
     row.check_type ??
     row.stage ??
     row.method ??
-    row.source ??
     row.checker ??
     row.provider ??
-    "Checker";
+    "bot";
   const statusRaw =
+    row.result ??
     row.check_status ??
     row.status ??
     row.result_status ??
@@ -87,6 +88,7 @@ export async function GET(req: NextRequest) {
         .from("deposit_checks")
         .select("*")
         .eq("deposit_id", id)
+        .order("checked_at", { ascending: false })
         .limit(50)
     ).catch(() => ({ data: null, error: null })),
     Promise.resolve(
