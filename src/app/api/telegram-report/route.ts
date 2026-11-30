@@ -13,6 +13,49 @@ const ALLOWED_REPORT_MIME_TYPES = new Set([
   "application/pdf",
 ]);
 
+function detectFileMagicType(bytes: Uint8Array): { mime: string; ext: string } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: "image/jpeg", ext: "jpg" };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mime: "image/png", ext: "png" };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mime: "image/webp", ext: "webp" };
+  }
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return { mime: "application/pdf", ext: "pdf" };
+  }
+  return null;
+}
+
 function stripControlAndHtml(raw: unknown, maxLen: number): string {
   if (typeof raw !== "string") return "";
   return raw
@@ -77,7 +120,7 @@ export async function POST(req: NextRequest) {
   let kategori = "";
   let judul = "";
   let deskripsi = "";
-  let attachedFile: File | null = null;
+  let attachedFile: { blob: Blob; filename: string } | null = null;
 
   const contentType = req.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
@@ -100,7 +143,22 @@ export async function POST(req: NextRequest) {
             { status: 400 }
           );
         }
-        attachedFile = fileEntry;
+        const headerBytes = new Uint8Array(await fileEntry.slice(0, 12).arrayBuffer());
+        const detected = detectFileMagicType(headerBytes);
+        if (!detected) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: "Isi file tidak cocok dengan format JPG, PNG, WebP, atau PDF yang valid.",
+            },
+            { status: 400 }
+          );
+        }
+        const fullBuffer = await fileEntry.arrayBuffer();
+        attachedFile = {
+          blob: new Blob([fullBuffer], { type: detected.mime }),
+          filename: `bukti_${Date.now()}.${detected.ext}`,
+        };
       }
     } catch {
       return NextResponse.json({ ok: false, error: "Data formulir tidak valid." }, { status: 400 });
@@ -137,10 +195,9 @@ export async function POST(req: NextRequest) {
   try {
     let response: Response;
     if (attachedFile) {
-      const safeFileName = attachedFile.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "bukti";
       const fileForm = new FormData();
       fileForm.append("chat_id", chatId);
-      fileForm.append("document", attachedFile, safeFileName);
+      fileForm.append("document", attachedFile.blob, attachedFile.filename);
       fileForm.append("caption", messageText.slice(0, 1024));
       fileForm.append("parse_mode", "Markdown");
       response = await fetch(`https://api.telegram.org/bot${botToken}/sendDocument`, {
