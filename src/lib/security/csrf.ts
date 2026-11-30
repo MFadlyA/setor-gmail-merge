@@ -4,8 +4,9 @@ const ALLOWED_ORIGINS = [
   "https://setorgmail.com",
   "https://www.setorgmail.com",
   "https://admin.setorgmail.com",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
+  ...(process.env.NODE_ENV !== "production"
+    ? ["http://localhost:3000", "http://127.0.0.1:3000"]
+    : []),
 ];
 
 if (process.env.NEXT_PUBLIC_SITE_URL) {
@@ -18,11 +19,7 @@ if (process.env.NEXT_PUBLIC_SITE_URL) {
 }
 
 function isAllowedOriginUrl(originStr: string): boolean {
-  if (ALLOWED_ORIGINS.includes(originStr)) {
-    return true;
-  }
-  // Strictly allow only HTTPS subdomains of setorgmail.com
-  return /^https:\/\/[a-z0-9-]+\.setorgmail\.com$/i.test(originStr);
+  return ALLOWED_ORIGINS.includes(originStr);
 }
 
 /**
