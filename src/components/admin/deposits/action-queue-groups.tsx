@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { AlertTriangle, CheckSquare, Filter } from "lucide-react";
-import { isIssueDepositStatus } from "@/lib/mock-data";
+import { isDepositProblematic } from "@/lib/mock-data";
 import { getDepositReasonMeta } from "@/lib/deposit-reason";
 
 const REASON_RECOMMENDED_ACTION: Record<string, string> = {
@@ -40,8 +40,8 @@ export function ActionQueueGroups({
     >();
 
     for (const d of deposits) {
-      if (!isIssueDepositStatus(d.status)) continue;
-      const meta = getDepositReasonMeta(d.status);
+      if (!isDepositProblematic(d.status, d.check_status)) continue;
+      const meta = getDepositReasonMeta(d.status, d.check_status);
       const cur = map.get(meta.key);
       if (cur) {
         cur.ids.push(String(d.id));

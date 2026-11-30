@@ -54,9 +54,11 @@ import { GrowthInsightsPanel } from "@/components/admin/dashboard/growth-insight
 import { UsersTab } from "@/components/admin/dashboard/users-tab";
 import {
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
+  isDepositLivePending,
+  getCheckStatusMeta,
 } from "@/lib/mock-data";
 import {
   DEPOSIT_REASON_FILTER_OPTIONS,
@@ -92,7 +94,7 @@ export default function DashboardOverviewPage() {
   const [depositSearch, setDepositSearch] = useState("");
   const [depositCategoryFilter, setDepositCategoryFilter] = useState<"all" | "good" | "bebas">("all");
   const [depositStatusFilter, setDepositStatusFilter] = useState<
-    "all" | "accepted" | "pending" | "problematic" | "rejected"
+    "all" | "live_pending" | "accepted" | "pending" | "problematic" | "rejected"
   >("all");
   const [depositReasonFilter, setDepositReasonFilter] = useState<string>("all");
   const [depositSortField, setDepositSortField] = useState<"created_at" | "status" | "category">("created_at");
@@ -462,7 +464,7 @@ export default function DashboardOverviewPage() {
     const known = new Set(DEPOSIT_REASON_FILTER_OPTIONS.map((o) => o.value));
     const extras: Array<{ value: string; label: string }> = [];
     for (const d of data?.recentDeposits || []) {
-      const meta = getDepositReasonMeta(d.status);
+      const meta = getDepositReasonMeta(d.status, d.check_status);
       if (meta.isIssue && !known.has(meta.key)) {
         known.add(meta.key);
         extras.push({ value: meta.key, label: meta.label });
@@ -490,15 +492,18 @@ export default function DashboardOverviewPage() {
     }
     if (depositStatusFilter !== "all") {
       list = list.filter((d: any) => {
+        if (depositStatusFilter === "live_pending") return isDepositLivePending(d.status, d.check_status);
         if (depositStatusFilter === "accepted") return isAcceptedDepositStatus(d.status);
-        if (depositStatusFilter === "pending") return isPendingDepositStatus(d.status);
-        if (depositStatusFilter === "problematic") return isIssueDepositStatus(d.status);
+        if (depositStatusFilter === "pending") return isDepositPendingQueue(d.status, d.check_status);
+        if (depositStatusFilter === "problematic") return isDepositProblematic(d.status, d.check_status);
         if (depositStatusFilter === "rejected") return isRejectedDepositStatus(d.status);
         return true;
       });
     }
     if (depositReasonFilter !== "all") {
-      list = list.filter((d: any) => matchesDepositReasonFilter(d.status, depositReasonFilter));
+      list = list.filter((d: any) =>
+        matchesDepositReasonFilter(d.status, depositReasonFilter, d.check_status)
+      );
     }
     if (depositDateFrom || depositDateTo) {
       list = list.filter((d: any) => {
@@ -524,7 +529,9 @@ export default function DashboardOverviewPage() {
       if (depositSortField === "created_at") {
         cmp = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
       } else if (depositSortField === "status") {
-        cmp = getDepositStatusSortRank(a.status) - getDepositStatusSortRank(b.status);
+        cmp =
+          getDepositStatusSortRank(a.status, a.check_status) -
+          getDepositStatusSortRank(b.status, b.check_status);
         if (cmp === 0) cmp = String(a.status || "").localeCompare(String(b.status || ""));
       } else if (depositSortField === "category") {
         cmp = String(a.category_id || "good").localeCompare(String(b.category_id || "good"));
@@ -696,7 +703,7 @@ export default function DashboardOverviewPage() {
           ) : (
             <div className="max-h-64 overflow-y-auto divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
               {chartSelectedDeposits.map((dep: any) => {
-                const rMeta = getDepositReasonMeta(dep.status);
+                const rMeta = getDepositReasonMeta(dep.status, dep.check_status);
                 return (
                   <div
                     key={dep.id}
@@ -1514,6 +1521,7 @@ export default function DashboardOverviewPage() {
                     {(
                       [
                         { id: "all", label: "Semua", count: (data?.recentDeposits || []).length },
+                        { id: "live_pending", label: "Live, Belum ACC", count: stats.gmailLivePending || 0 },
                         { id: "accepted", label: "Diterima", count: stats.gmailDiterima },
                         { id: "pending", label: "Dicek", count: stats.gmailDicek },
                         { id: "problematic", label: "Butuh Tindakan", count: stats.gmailBermasalah || 0 },
@@ -1530,7 +1538,9 @@ export default function DashboardOverviewPage() {
                           }
                         }}
                         className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${depositStatusFilter === f.id
-                          ? f.id === "accepted"
+                          ? f.id === "live_pending"
+                            ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
+                            : f.id === "accepted"
                             ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
                             : f.id === "pending"
                               ? "bg-sky-500/20 text-sky-400 border border-sky-500/40"
@@ -1704,9 +1714,10 @@ export default function DashboardOverviewPage() {
                       ) : (
                         filteredDepositsList.map((d: any) => {
                           const isAcceptedRow = isAcceptedDepositStatus(d.status);
-                          const isDicek = isPendingDepositStatus(d.status);
-                          const isMasalah = isIssueDepositStatus(d.status);
-                          const statusMeta = getDepositReasonMeta(d.status);
+                          const isDicek = isDepositPendingQueue(d.status, d.check_status);
+                          const isMasalah = isDepositProblematic(d.status, d.check_status);
+                          const statusMeta = getDepositReasonMeta(d.status, d.check_status);
+                          const checkMeta = getCheckStatusMeta(d.check_status);
                           const hasPassword = Boolean(d.has_password);
                           const hasTotpSecret = Boolean(d.has_totp_secret);
                           const contactInfo = d.contact_info || "-";
@@ -1855,12 +1866,19 @@ export default function DashboardOverviewPage() {
 
                               {/* Status & Alasan */}
                               <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${statusMeta.badgeClass}`}
-                                >
-                                  <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                                  {statusMeta.label}
-                                </span>
+                                <div className="inline-flex flex-col items-start gap-0.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${statusMeta.badgeClass}`}
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                                    {statusMeta.label}
+                                  </span>
+                                  {d.check_status && d.check_status !== "pending" && (
+                                    <span className="text-[10px] text-zinc-400 pl-1">
+                                      Bot: <b className="text-zinc-200">{checkMeta.label}</b>
+                                    </span>
+                                  )}
+                                </div>
                               </td>
 
                               {/* Waktu Setor */}

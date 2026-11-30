@@ -3,7 +3,7 @@
 import * as React from "react";
 import { ShieldAlert, Users, Phone, KeyRound, ChevronDown } from "lucide-react";
 import { maskContactValue } from "@/components/admin/ui/masked-secret-cell";
-import { isAcceptedDepositStatus, isIssueDepositStatus } from "@/lib/mock-data";
+import { isAcceptedDepositStatus, isDepositProblematic } from "@/lib/mock-data";
 
 export interface SuspiciousPatternsPanelProps {
   deposits: any[];
@@ -94,7 +94,7 @@ export function SuspiciousPatternsPanel({
       };
       uEntry.count += 1;
       if (isAcceptedDepositStatus(d.status)) uEntry.accepted += 1;
-      if (isIssueDepositStatus(d.status)) uEntry.issues += 1;
+      if (isDepositProblematic(d.status, d.check_status)) uEntry.issues += 1;
       userCountMap.set(uKey, uEntry);
 
       // Contact repetition

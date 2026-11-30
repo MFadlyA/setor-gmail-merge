@@ -5,9 +5,10 @@ import { sanitizeString, sanitizeNumber } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import {
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
+  isDepositLivePending,
 } from "@/lib/mock-data";
 
 export async function GET(req: NextRequest) {
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
       fetchAllRows((from, to) =>
         supabaseAdmin
           .from("deposits")
-          .select("user_id, status")
+          .select("user_id, status, check_status")
           .order("id", { ascending: true })
           .range(from, to)
       ),
@@ -73,10 +74,10 @@ export async function GET(req: NextRequest) {
       bannedMap[u.id] = isBanned;
     });
 
-    // 5. Build deposits count map per user (total, diterima, dicek, bermasalah, ditolak)
+    // 5. Build deposits count map per user (total, diterima, dicek, live_pending, bermasalah, ditolak)
     const depositStatsMap: Record<
       string,
-      { total: number; diterima: number; dicek: number; bermasalah: number; ditolak: number }
+      { total: number; diterima: number; dicek: number; live_pending: number; bermasalah: number; ditolak: number }
     > = {};
     (deposits || []).forEach((d: any) => {
       if (!d.user_id) return;
@@ -85,18 +86,22 @@ export async function GET(req: NextRequest) {
           total: 0,
           diterima: 0,
           dicek: 0,
+          live_pending: 0,
           bermasalah: 0,
           ditolak: 0,
         };
       }
       depositStatsMap[d.user_id].total++;
+      if (isDepositLivePending(d.status, d.check_status)) {
+        depositStatsMap[d.user_id].live_pending++;
+      }
       if (isAcceptedDepositStatus(d.status)) {
         depositStatsMap[d.user_id].diterima++;
-      } else if (isPendingDepositStatus(d.status)) {
+      } else if (isDepositPendingQueue(d.status, d.check_status)) {
         depositStatsMap[d.user_id].dicek++;
       } else if (isRejectedDepositStatus(d.status)) {
         depositStatsMap[d.user_id].ditolak++;
-      } else if (isIssueDepositStatus(d.status)) {
+      } else if (isDepositProblematic(d.status, d.check_status)) {
         depositStatsMap[d.user_id].bermasalah++;
       }
     });
@@ -117,6 +122,7 @@ export async function GET(req: NextRequest) {
         total: 0,
         diterima: 0,
         dicek: 0,
+        live_pending: 0,
         bermasalah: 0,
         ditolak: 0,
       };

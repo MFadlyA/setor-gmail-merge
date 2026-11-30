@@ -8,9 +8,9 @@ import {
   type TransactionRecord,
   type ReportTicket,
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
 } from "@/lib/mock-data";
 import { type EWalletMethod } from "@/components/ui/ewallet-logos";
 import { getStoredEWalletData } from "@/lib/generated-storage";
@@ -335,8 +335,8 @@ export function UserProfileProvider({ children }: { children: React.ReactNode })
         const newStats: UserStats = {
           total: deps.length,
           diterima: deps.filter((d) => isAcceptedDepositStatus(d.status)).length,
-          pending: deps.filter((d) => isPendingDepositStatus(d.status)).length,
-          bermasalah: deps.filter((d) => isIssueDepositStatus(d.status)).length,
+          pending: deps.filter((d) => isDepositPendingQueue(d.status, d.checkStatus)).length,
+          bermasalah: deps.filter((d) => isDepositProblematic(d.status, d.checkStatus)).length,
           ditolak: deps.filter((d) => isRejectedDepositStatus(d.status)).length,
         };
         setStats(newStats);
@@ -451,8 +451,8 @@ export function UserProfileProvider({ children }: { children: React.ReactNode })
         const newStats: UserStats = {
           total: deps.length,
           diterima: deps.filter((d) => isAcceptedDepositStatus(d.status)).length,
-          pending: deps.filter((d) => isPendingDepositStatus(d.status)).length,
-          bermasalah: deps.filter((d) => isIssueDepositStatus(d.status)).length,
+          pending: deps.filter((d) => isDepositPendingQueue(d.status, d.checkStatus)).length,
+          bermasalah: deps.filter((d) => isDepositProblematic(d.status, d.checkStatus)).length,
           ditolak: deps.filter((d) => isRejectedDepositStatus(d.status)).length,
         };
         setStats(newStats);

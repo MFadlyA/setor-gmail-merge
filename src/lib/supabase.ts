@@ -285,7 +285,7 @@ export async function fetchUserDeposits(userId?: string): Promise<{
 
     const { data, error } = await supabase
       .from("deposits")
-      .select("id, gmail, status, amount, category_id, note, created_at, updated_at")
+      .select("id, gmail, status, check_status, amount, category_id, note, created_at, updated_at")
       .eq("user_id", targetUid)
       .order("created_at", { ascending: false });
 
@@ -297,6 +297,7 @@ export async function fetchUserDeposits(userId?: string): Promise<{
       id: d.id,
       gmail: d.gmail,
       status: d.status as DepositRecord["status"],
+      checkStatus: d.check_status || undefined,
       amount: d.amount,
       category: (d.category_id as DepositRecord["category"]) || "good",
       createdAt: d.created_at,

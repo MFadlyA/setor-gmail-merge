@@ -24,9 +24,11 @@ import {
   type DepositRecord,
   type TimeRange,
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
+  isDepositLivePending,
+  getCheckStatusMeta,
 } from "@/lib/mock-data";
 import { cn, formatDateTime, formatIDR } from "@/lib/utils";
 import { useUserProfile } from "@/context/user-profile-context";
@@ -120,11 +122,46 @@ function withinRange(iso: string, range: TimeRange): boolean {
 
 function DepositRow({ record, index }: { record: DepositRecord; index: number }) {
   const statusKey = String(record.status || "").toLowerCase().trim();
-  const meta = statusMeta[statusKey] ?? FALLBACK_STATUS_META;
+  const checkKey = String(record.checkStatus || "").toLowerCase().trim();
   const isAccepted = isAcceptedDepositStatus(statusKey);
-  const isPending = isPendingDepositStatus(statusKey);
   const isRejected = isRejectedDepositStatus(statusKey);
-  const isIssue = isIssueDepositStatus(statusKey);
+  const isLivePending = isDepositLivePending(statusKey, checkKey);
+  const isIssue = isDepositProblematic(statusKey, checkKey);
+  const isPending = isDepositPendingQueue(statusKey, checkKey);
+
+  const checkMeta = getCheckStatusMeta(checkKey);
+  const effectiveMetaKey =
+    !isAccepted && !isRejected && isIssue
+      ? checkMeta.isIssue
+        ? checkMeta.key
+        : statusKey
+      : statusKey;
+
+  const meta: StatusMetaEntry = isAccepted
+    ? statusMeta.accepted
+    : isRejected
+      ? statusMeta.rejected
+      : isLivePending
+        ? {
+            label: "Menunggu Persetujuan",
+            tone: "info",
+            icon: <ScanSearch className="size-3" aria-hidden="true" />,
+          }
+        : isIssue
+          ? (statusMeta[effectiveMetaKey] ?? FALLBACK_STATUS_META)
+          : statusMeta[statusKey] ?? statusMeta.pending;
+
+  const botSubLabel =
+    isLivePending
+      ? "Hasil cek bot: Live — menunggu admin"
+      : isIssue && checkMeta.isIssue
+        ? `Hasil cek bot: ${checkMeta.label}`
+        : statusKey === "checking" && !checkKey
+          ? "Sedang diperiksa bot..."
+          : checkKey && checkKey !== "pending"
+            ? `Hasil cek bot: ${checkMeta.label}`
+            : null;
+
   const cleanNote =
     record.note && !/^Password:\s*/i.test(record.note.trim()) ? record.note.trim() : "";
 
@@ -140,7 +177,7 @@ function DepositRow({ record, index }: { record: DepositRecord; index: number })
           isPending && "bg-sky-500/10 text-sky-400 border border-sky-500/20",
           isRejected && "bg-rose-500/10 text-rose-400 border border-rose-500/20",
           isIssue &&
-            (statusKey === "unknown"
+            (effectiveMetaKey === "unknown"
               ? "bg-zinc-500/15 text-zinc-300 border border-zinc-500/25"
               : "bg-amber-500/10 text-amber-400 border border-amber-500/25"),
         )}
@@ -155,6 +192,20 @@ function DepositRow({ record, index }: { record: DepositRecord; index: number })
         <p className="mt-0.5 truncate text-[0.7rem] text-zinc-400">
           {formatDateTime(record.createdAt)} · {record.category === "good" ? "Good" : "Bebas"}
         </p>
+        {botSubLabel && (
+          <p
+            className={cn(
+              "mt-0.5 truncate text-[0.68rem] font-medium",
+              isLivePending
+                ? "text-emerald-400"
+                : isIssue
+                  ? "text-amber-300"
+                  : "text-zinc-400",
+            )}
+          >
+            {botSubLabel}
+          </p>
+        )}
         {(isRejected || isIssue) && cleanNote && (
           <p
             className={cn(
@@ -217,8 +268,8 @@ export function RiwayatView() {
       .filter((d) => {
         if (!withinRange(d.createdAt, range)) return false;
         if (statusFilter === "diterima") return isAcceptedDepositStatus(d.status);
-        if (statusFilter === "dicek") return isPendingDepositStatus(d.status);
-        if (statusFilter === "bermasalah") return isIssueDepositStatus(d.status);
+        if (statusFilter === "dicek") return isDepositPendingQueue(d.status, d.checkStatus);
+        if (statusFilter === "bermasalah") return isDepositProblematic(d.status, d.checkStatus);
         if (statusFilter === "ditolak") return isRejectedDepositStatus(d.status);
         return true;
       })
@@ -236,13 +287,13 @@ export function RiwayatView() {
     for (const d of deposits) {
       if (withinRange(d.createdAt, range)) {
         base.semua += 1;
-        if (isPendingDepositStatus(d.status)) {
+        if (isDepositPendingQueue(d.status, d.checkStatus)) {
           base.dicek += 1;
         } else if (isAcceptedDepositStatus(d.status)) {
           base.diterima += 1;
         } else if (isRejectedDepositStatus(d.status)) {
           base.ditolak += 1;
-        } else if (isIssueDepositStatus(d.status)) {
+        } else if (isDepositProblematic(d.status, d.checkStatus)) {
           base.bermasalah += 1;
         }
       }

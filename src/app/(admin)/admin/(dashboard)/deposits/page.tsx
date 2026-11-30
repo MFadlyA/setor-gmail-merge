@@ -43,8 +43,9 @@ import {
 import { adminFetch } from "@/lib/api-client";
 import {
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
-  isIssueDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
+  getCheckStatusMeta,
 } from "@/lib/mock-data";
 import {
   DEPOSIT_REASON_FILTER_OPTIONS,
@@ -60,6 +61,7 @@ export default function DepositsPage() {
     total: 0,
     accepted: 0,
     pending: 0,
+    livePending: 0,
     problematic: 0,
     rejected: 0,
     totalAmount: 0,
@@ -269,7 +271,7 @@ export default function DepositsPage() {
     const known = new Set(DEPOSIT_REASON_FILTER_OPTIONS.map((o) => o.value));
     const extras: Array<{ value: string; label: string }> = [];
     for (const d of deposits) {
-      const meta = getDepositReasonMeta(d.status);
+      const meta = getDepositReasonMeta(d.status, d.check_status);
       if (meta.isIssue && !known.has(meta.key)) {
         known.add(meta.key);
         extras.push({ value: meta.key, label: meta.label });
@@ -285,7 +287,9 @@ export default function DepositsPage() {
       if (sortField === "created_at") {
         cmp = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
       } else if (sortField === "status") {
-        cmp = getDepositStatusSortRank(a.status) - getDepositStatusSortRank(b.status);
+        cmp =
+          getDepositStatusSortRank(a.status, a.check_status) -
+          getDepositStatusSortRank(b.status, b.check_status);
         if (cmp === 0) {
           cmp = String(a.status || "").localeCompare(String(b.status || ""));
         }
@@ -399,8 +403,8 @@ export default function DepositsPage() {
         </div>
       </div>
 
-      {/* 5 Clickable KPI Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {/* 6 Clickable KPI Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
           {
             id: "all",
@@ -412,6 +416,17 @@ export default function DepositsPage() {
             valueTone: "text-white",
             activeBorder: "border-blue-500/70 ring-2 ring-blue-500/25 bg-blue-950/20",
             colSpan: "col-span-2 sm:col-span-1",
+          },
+          {
+            id: "live_pending",
+            title: "Live, Belum ACC",
+            value: depositStats.livePending || 0,
+            sub: "Bot Live • siap terima",
+            icon: CheckCircle,
+            iconTone: "bg-teal-500/10 border-teal-500/25 text-teal-300",
+            valueTone: "text-teal-300",
+            activeBorder: "border-teal-500/70 ring-2 ring-teal-500/25 bg-teal-950/20",
+            colSpan: "",
           },
           {
             id: "accepted",
@@ -559,7 +574,7 @@ export default function DepositsPage() {
             <Search className="w-4 h-4 absolute left-3.5 top-3 text-zinc-400 pointer-events-none" />
             <input
               type="text"
-              placeholder="Cari alamat Gmail, nama penyetor, email, kontak, password, atau nomor DANA..."
+              placeholder="Cari alamat Gmail, nama penyetor, email, kontak, atau nomor DANA..."
               value={depositSearch}
               onChange={(e) => setDepositSearch(e.target.value)}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
@@ -578,6 +593,7 @@ export default function DepositsPage() {
               }}
               options={[
                 { value: "all", label: `Semua Status (${depositStats.total})` },
+                { value: "live_pending", label: `Live, Belum Diterima (${depositStats.livePending || 0})` },
                 { value: "pending", label: `Dicek (${depositStats.pending})` },
                 { value: "problematic", label: `Butuh Tindakan (${depositStats.problematic || 0})` },
                 { value: "accepted", label: `Diterima (${depositStats.accepted})` },
@@ -761,10 +777,11 @@ export default function DepositsPage() {
                 </tr>
               ) : (
                 sortedDeposits.map((dep) => {
-                  const reasonInfo = getDepositReasonMeta(dep.status);
+                  const reasonInfo = getDepositReasonMeta(dep.status, dep.check_status);
+                  const checkMeta = getCheckStatusMeta(dep.check_status);
                   const isAccepted = isAcceptedDepositStatus(dep.status);
-                  const isPending = isPendingDepositStatus(dep.status);
-                  const isIssue = isIssueDepositStatus(dep.status);
+                  const isPending = isDepositPendingQueue(dep.status, dep.check_status);
+                  const isIssue = isDepositProblematic(dep.status, dep.check_status);
                   const isSelectedDrawer = drawerOpen && selectedDeposit?.id === dep.id;
                   const isChecked = selectedIds.has(String(dep.id));
 
@@ -920,12 +937,19 @@ export default function DepositsPage() {
                       </td>
 
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${reasonInfo.badgeClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${reasonInfo.dotClass}`} />
-                          {reasonInfo.label}
-                        </span>
+                        <div className="inline-flex flex-col items-center gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${reasonInfo.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${reasonInfo.dotClass}`} />
+                            {reasonInfo.label}
+                          </span>
+                          {dep.check_status && dep.check_status !== "pending" && (
+                            <span className="text-[10px] text-zinc-400">
+                              Bot: <b className="text-zinc-200">{checkMeta.label}</b>
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4 max-w-[180px] text-zinc-400 truncate">

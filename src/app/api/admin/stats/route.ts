@@ -5,9 +5,10 @@ import { getAdminEmails } from "@/lib/auth-helpers";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
 import {
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositProblematic,
+  isDepositPendingQueue,
+  isDepositLivePending,
 } from "@/lib/mock-data";
 
 export async function GET(req: NextRequest) {
@@ -80,7 +81,9 @@ export async function GET(req: NextRequest) {
       fetchAllRows((from, to) =>
         supabaseAdmin
           .from("deposits")
-          .select("*")
+          .select(
+            "id, user_id, gmail, normalized_gmail, category_id, status, check_status, amount, contact_info, note, created_at, updated_at"
+          )
           .order("created_at", { ascending: false })
           .order("id", { ascending: true })
           .range(from, to)
@@ -191,10 +194,13 @@ export async function GET(req: NextRequest) {
       isAcceptedDepositStatus(d.status)
     ).length;
     const allTimeGmailDicek = allDepositsRaw.filter((d) =>
-      isPendingDepositStatus(d.status)
+      isDepositPendingQueue(d.status, d.check_status)
+    ).length;
+    const allTimeGmailLivePending = allDepositsRaw.filter((d) =>
+      isDepositLivePending(d.status, d.check_status)
     ).length;
     const allTimeGmailBermasalah = allDepositsRaw.filter((d) =>
-      isIssueDepositStatus(d.status)
+      isDepositProblematic(d.status, d.check_status)
     ).length;
     const allTimeGmailDitolak = allDepositsRaw.filter((d) =>
       isRejectedDepositStatus(d.status)
@@ -206,10 +212,13 @@ export async function GET(req: NextRequest) {
       isAcceptedDepositStatus(d.status)
     ).length;
     const periodGmailDicek = filteredDeposits.filter((d) =>
-      isPendingDepositStatus(d.status)
+      isDepositPendingQueue(d.status, d.check_status)
+    ).length;
+    const periodGmailLivePending = filteredDeposits.filter((d) =>
+      isDepositLivePending(d.status, d.check_status)
     ).length;
     const periodGmailBermasalah = filteredDeposits.filter((d) =>
-      isIssueDepositStatus(d.status)
+      isDepositProblematic(d.status, d.check_status)
     ).length;
     const periodGmailDitolak = filteredDeposits.filter((d) =>
       isRejectedDepositStatus(d.status)
@@ -223,6 +232,7 @@ export async function GET(req: NextRequest) {
     const totalGmailCreated = isAllTime ? allTimeGmailCreated : periodGmailCreated;
     const gmailDiterima = isAllTime ? allTimeGmailDiterima : periodGmailDiterima;
     const gmailDicek = isAllTime ? allTimeGmailDicek : periodGmailDicek;
+    const gmailLivePending = isAllTime ? allTimeGmailLivePending : periodGmailLivePending;
     const gmailBermasalah = isAllTime ? allTimeGmailBermasalah : periodGmailBermasalah;
     const gmailDitolak = isAllTime ? allTimeGmailDitolak : periodGmailDitolak;
 
@@ -362,20 +372,68 @@ export async function GET(req: NextRequest) {
     }));
 
     // List Setoran: Tampilkan setoran periode jika ada, atau fallback ke seluruh riwayat jika periode kosong
-    const depositsListSource = hasPeriodDeposits || isAllTime ? filteredDeposits : allDepositsRaw;
-    const recentDepositsWithUser = depositsListSource.slice(0, 500).map((d: any) => {
+    const depositsListSource = (hasPeriodDeposits || isAllTime ? filteredDeposits : allDepositsRaw).slice(0, 500);
+    const listIds = depositsListSource.map((d: any) => String(d.id)).filter(Boolean);
+    const credPresenceMap = new Map<string, { hasPassword: boolean; hasTotp: boolean }>();
+    const lastCheckMap = new Map<
+      string,
+      { result: string | null; detail: string | null; source: string | null; checked_at: string | null }
+    >();
+
+    if (listIds.length > 0) {
+      const idChunks: string[][] = [];
+      for (let i = 0; i < listIds.length; i += 200) {
+        idChunks.push(listIds.slice(i, i + 200));
+      }
+      const [credChunkResults, checkChunkResults] = await Promise.all([
+        Promise.all(
+          idChunks.map((chunk) =>
+            supabaseAdmin
+              .from("deposit_credentials")
+              .select("deposit_id, password, totp_secret")
+              .in("deposit_id", chunk)
+          )
+        ),
+        Promise.all(
+          idChunks.map((chunk) =>
+            supabaseAdmin
+              .from("deposit_checks")
+              .select("deposit_id, result, detail, source, checked_at")
+              .in("deposit_id", chunk)
+              .order("checked_at", { ascending: false })
+          )
+        ),
+      ]);
+
+      for (const res of credChunkResults) {
+        for (const c of res.data || []) {
+          if (!c?.deposit_id) continue;
+          credPresenceMap.set(String(c.deposit_id), {
+            hasPassword: Boolean(typeof c.password === "string" && c.password.trim() && c.password.trim() !== "-"),
+            hasTotp: Boolean(typeof c.totp_secret === "string" && c.totp_secret.trim() && c.totp_secret.trim() !== "-"),
+          });
+        }
+      }
+
+      for (const res of checkChunkResults) {
+        for (const chk of res.data || []) {
+          if (!chk?.deposit_id) continue;
+          const key = String(chk.deposit_id);
+          if (!lastCheckMap.has(key)) {
+            lastCheckMap.set(key, {
+              result: chk.result ?? null,
+              detail: chk.detail ?? null,
+              source: chk.source ?? null,
+              checked_at: chk.checked_at ?? null,
+            });
+          }
+        }
+      }
+    }
+
+    const recentDepositsWithUser = depositsListSource.map((d: any) => {
       const rawNote = String(d.note || "").trim();
-      const passwordMatch = rawNote.match(/Password:\s*([^|]+)/i);
-      const secretMatch = rawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
       const contactMatch = rawNote.match(/Kontak:\s*([^|]+)/i);
-      const emailPassword =
-        (typeof d.password === "string" && d.password.trim()) ||
-        (passwordMatch ? passwordMatch[1].trim() : "") ||
-        ((d.category_id || "good") === "good" ? defaultPassword : "-");
-      const resolvedTotpSecret =
-        (typeof d.totp_secret === "string" && d.totp_secret.trim()) ||
-        (secretMatch ? secretMatch[1].trim() : "") ||
-        "-";
       const resolvedContact =
         (typeof d.contact_info === "string" && d.contact_info.trim()) ||
         (contactMatch ? contactMatch[1].trim() : "") ||
@@ -387,6 +445,11 @@ export async function GET(req: NextRequest) {
         .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
         .trim();
 
+      const credPresence = credPresenceMap.get(String(d.id));
+      const lastCheck = lastCheckMap.get(String(d.id)) || null;
+      const hasPassword = Boolean(credPresence?.hasPassword || (d.category_id || "good") === "good");
+      const hasTotp = Boolean(credPresence?.hasTotp);
+
       const createdDate = new Date(d.created_at);
       return {
         id: d.id,
@@ -395,15 +458,18 @@ export async function GET(req: NextRequest) {
         userEmail: userMap[d.user_id]?.email || "-",
         userDana: userMap[d.user_id]?.dana || "-",
         gmail: d.gmail || d.normalized_gmail || "-",
-        has_password: Boolean(emailPassword && emailPassword !== "-"),
-        has_totp_secret: Boolean(resolvedTotpSecret && resolvedTotpSecret !== "-"),
+        has_password: hasPassword,
+        has_totp_secret: hasTotp,
+        has_totp: hasTotp,
         contact_info: resolvedContact,
         status: d.status || "pending",
+        check_status: d.check_status || "pending",
+        last_check: lastCheck,
         category_id: d.category_id || "good",
         categoryLabel: d.category_id === "good" ? "Gmail Fresh" : "Gmail Bebas",
         amount: Number(d.amount) || (d.category_id === "good" ? (cfgPricePerGmail || 1500) : 1000),
         note: cleanedNote || "-",
-        checked_at: d.checked_at || null,
+        checked_at: lastCheck?.checked_at || null,
         created_at: d.created_at,
         ymd: chart.wibDate(createdDate.getTime()),
         hourBucket: chart.hourBucket(createdDate.getTime()),
@@ -450,11 +516,13 @@ export async function GET(req: NextRequest) {
         totalGmailCreated,
         gmailDiterima,
         gmailDicek,
+        gmailLivePending,
         gmailBermasalah,
         gmailDitolak,
         allTimeGmailCreated,
         allTimeGmailDiterima,
         allTimeGmailDicek,
+        allTimeGmailLivePending,
         allTimeGmailBermasalah,
         allTimeGmailDitolak,
         isDepositsHistoricalFallback,
