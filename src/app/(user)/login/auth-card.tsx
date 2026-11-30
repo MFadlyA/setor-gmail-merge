@@ -24,7 +24,6 @@ import { TelegramButton } from "./telegram-button";
 import { Divider } from "./divider";
 
 import { supabase } from "@/lib/supabase";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 
 type AuthMode = "login" | "register" | "forgot";
 
@@ -72,13 +71,9 @@ async function syncServerAdminCookie(token?: string): Promise<boolean> {
 }
 
 async function getPostLoginRedirect(user?: any, token?: string): Promise<string> {
-  if (!user) return "/";
-  const userEmail = (user.email || "").toLowerCase().trim();
-  if (isKnownAdminEmail(userEmail)) {
-    await syncServerAdminCookie(token);
-    return "/admin";
-  }
-  return "/";
+  if (!user || !token) return "/";
+  const isAdmin = await syncServerAdminCookie(token);
+  return isAdmin ? "/admin" : "/";
 }
 
 export function AuthCard({
@@ -139,12 +134,9 @@ export function AuthCard({
         }
 
         if (data?.user) {
-          const userEmail = (data.user.email || "").toLowerCase().trim();
-          const isAdmin = isKnownAdminEmail(userEmail);
+          const isAdmin = await syncServerAdminCookie(data.session?.access_token);
 
           if (isAdmin) {
-            await syncServerAdminCookie(data.session?.access_token);
-
             try {
               localStorage.setItem("setorgmail_auth", "true");
             } catch {}
@@ -238,10 +230,6 @@ export function AuthCard({
     if (registering && !registerForm.name.trim()) nextErrors.name = "Nama wajib diisi";
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
-    if (isKnownAdminEmail(email)) {
-      toast.error("Akun administrator wajib masuk melalui Google.");
-      return;
-    }
     const token = new FormData(event.currentTarget).get("cf-turnstile-response");
     if (!token) {
       toast.error("Selesaikan verifikasi Cloudflare terlebih dahulu.");

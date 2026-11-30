@@ -7,11 +7,7 @@ export const DEFAULT_ADMIN_EMAILS = [
  * Works uniformly on both client-side and server-side.
  */
 export function getAdminEmails(): string[] {
-  const envEmails = (
-    process.env.NEXT_PUBLIC_ADMIN_EMAILS ||
-    process.env.ADMIN_EMAILS ||
-    ""
-  )
+  const envEmails = (process.env.ADMIN_EMAILS || "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);

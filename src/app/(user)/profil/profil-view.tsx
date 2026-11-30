@@ -380,7 +380,7 @@ export function ProfilView() {
                         <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
                           {userProfile.name}
                         </h2>
-                        {(userProfile.role?.toLowerCase() === "admin" || userProfile.email === "komangabiw@gmail.com") && (
+                        {userProfile.role?.toLowerCase() === "admin" && (
                           <>
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
                               <ShieldCheck className="size-3" />

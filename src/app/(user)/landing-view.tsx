@@ -7,7 +7,6 @@ import { CinematicFooter } from "@/components/ui/motion-footer";
 import { PlayCircle, X, Sparkles, Copy, Send, Wallet, ArrowRight } from "lucide-react";
 import { useUserProfile } from "@/context/user-profile-context";
 import { supabase } from "@/lib/supabase";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { formatIDR } from "@/lib/utils";
 
 interface LandingViewProps {
@@ -73,16 +72,23 @@ export function LandingView({
             closeAuth();
             try {
               const { data } = await supabase.auth.getSession();
-              const user = data?.session?.user;
-              const email = (user?.email || "").toLowerCase().trim();
-              const role = (user?.app_metadata?.role || user?.user_metadata?.role || "").toLowerCase();
-              if (isKnownAdminEmail(email) || role === "admin") {
-                const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
-                if (data?.session?.access_token) {
-                  document.cookie = `sb-access-token=${data.session.access_token}; Path=/; SameSite=Lax${isHttps ? "; Secure" : ""}; max-age=86400`;
+              const token = data?.session?.access_token;
+              if (token) {
+                const res = await fetch("/api/auth/admin-check", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                    "X-Requested-With": "XMLHttpRequest",
+                  },
+                });
+                if (res.ok) {
+                  const json = await res.json();
+                  if (json?.isAdmin) {
+                    window.location.href = "/admin";
+                    return;
+                  }
                 }
-                window.location.href = "/admin";
-                return;
               }
             } catch {}
             if (onAuthSuccess) {

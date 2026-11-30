@@ -4,26 +4,25 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { LandingView } from "@/app/(user)/landing-view";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { Loader2 } from "lucide-react";
 
 async function getPostAuthDestination(user?: any, token?: string): Promise<string> {
-  if (!user) return "/";
-  const email = (user.email || "").toLowerCase().trim();
+  if (!user || !token) return "/";
 
-  if (isKnownAdminEmail(email)) {
-    if (token) {
-      await fetch("/api/auth/admin-check", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-          "X-Requested-With": "XMLHttpRequest",
-        },
-      }).catch(() => {});
+  try {
+    const res = await fetch("/api/auth/admin-check", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.isAdmin) return "/admin";
     }
-    return "/admin";
-  }
+  } catch {}
 
   return "/";
 }

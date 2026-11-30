@@ -4,7 +4,6 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { safeDecodeParam } from "@/lib/security";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { Loader2, ShieldCheck } from "lucide-react";
 
 function CallbackHandler() {
@@ -26,8 +25,7 @@ function CallbackHandler() {
         localStorage.setItem("setorgmail_auth", "true");
       } catch {}
 
-      const userEmail = (user.email || "").toLowerCase().trim();
-      let isAdmin = isKnownAdminEmail(userEmail);
+      let isAdmin = false;
 
       if (token) {
         try {

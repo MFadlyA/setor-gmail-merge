@@ -5,7 +5,6 @@ import { DashboardView } from "./dashboard-view";
 import { LandingView } from "./landing-view";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 import { safeDecodeParam } from "@/lib/security";
-import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,14 +29,15 @@ async function syncServerAdminSession(token?: string): Promise<boolean> {
 
 async function checkIsAdmin(user: any, token?: string): Promise<boolean> {
   if (!user) return false;
-  const email = (user.email || "").toLowerCase().trim();
-  if (!isKnownAdminEmail(email)) {
-    return false;
+  let resolvedToken = token;
+  if (!resolvedToken && supabase) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      resolvedToken = data?.session?.access_token;
+    } catch {}
   }
-  if (token) {
-    await syncServerAdminSession(token);
-  }
-  return true;
+  if (!resolvedToken) return false;
+  return syncServerAdminSession(resolvedToken);
 }
 
 export default function HomePage() {
