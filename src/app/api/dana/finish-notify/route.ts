@@ -7,6 +7,8 @@ import { getClientIp } from "@/lib/security/rate-limiter";
 
 export const dynamic = "force-dynamic";
 
+const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
+
 /**
  * DANA Finish-Notify Webhook Endpoint (`POST /api/dana/finish-notify`)
  *
@@ -19,6 +21,14 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest) {
   const clientIp = getClientIp(req);
+  const contentLengthHeader = Number(req.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_WEBHOOK_BODY_BYTES) {
+    return NextResponse.json(
+      { responseCode: "4135600", responseMessage: "Payload Too Large" },
+      { status: 413 }
+    );
+  }
+
   const rawBody = await req.text();
 
   if (!rawBody) {
@@ -28,9 +38,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_BODY_BYTES) {
+    return NextResponse.json(
+      { responseCode: "4135600", responseMessage: "Payload Too Large" },
+      { status: 413 }
+    );
+  }
+
   const cfg = getDanaConfig();
-  if (cfg.env === "production" && !cfg.danaPublicKey) {
-    console.error("[DANA WEBHOOK] Missing DANA_PUBLIC_KEY in production environment");
+  if (!cfg.danaPublicKey) {
+    console.error("[DANA WEBHOOK] Missing DANA_PUBLIC_KEY in environment");
     return NextResponse.json(
       { responseCode: "5005600", responseMessage: "Webhook public key not configured" },
       { status: 500 }
@@ -44,7 +61,7 @@ export async function POST(req: NextRequest) {
 
   let parser: WebhookParser;
   try {
-    parser = new WebhookParser(cfg.danaPublicKey || undefined);
+    parser = new WebhookParser(cfg.danaPublicKey);
   } catch (err) {
     console.error("[DANA WEBHOOK] Failed to initialize WebhookParser:", err);
     return NextResponse.json(
