@@ -98,7 +98,7 @@ export async function GET(req: NextRequest) {
         .maybeSingle(),
     ]);
 
-    let defaultPassword = "winter1212";
+    let defaultPassword = "";
     let cfgPricePerGmail: number | null = null;
     try {
       if (siteConfigRow?.value) {

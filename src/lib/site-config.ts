@@ -22,7 +22,7 @@ export interface SiteConfig {
   tax_shopeepay: number;          // Default: 0
 
   // 2. Rules & Generator
-  default_password: string;       // Default: "winter1212"
+  default_password: string;       // Wajib diatur di CMS (site_config.default_password)
   rule_status: string;            // Default: "Wajib Fresh (baru dibuat)"
   rule_nama: string;              // Default: "Wajib sama persis hasil generate"
   rule_usia: string;              // Default: "Lahir 18+ tahun"
@@ -77,7 +77,7 @@ export const DEFAULT_CONFIG: SiteConfig = {
   tax_shopeepay_active: false,
   tax_shopeepay: 0,
 
-  default_password: "winter1212",
+  default_password: "",
   rule_status: "Wajib Fresh (baru dibuat)",
   rule_nama: "Wajib sama persis hasil generate",
   rule_usia: "Lahir 21+ tahun",

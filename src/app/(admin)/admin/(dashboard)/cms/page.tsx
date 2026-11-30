@@ -673,7 +673,7 @@ export default function CmsPage() {
                       maxLength={300}
                       value={config.default_password}
                       onChange={(e) => updateField("default_password", e.target.value.slice(0, 300))}
-                      placeholder="winter1212"
+                      placeholder="••••••••"
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500"
                     />
                     <p className="text-[10px] text-zinc-500">

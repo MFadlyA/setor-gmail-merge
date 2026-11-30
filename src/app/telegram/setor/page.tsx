@@ -60,7 +60,7 @@ function MiniAppSetorForm() {
 
   const [freshPrice, setFreshPrice] = React.useState(1500);
   const [bebasPrice, setBebasPrice] = React.useState(1000);
-  const [defaultPassword, setDefaultPassword] = React.useState("winter1212");
+  const [defaultPassword, setDefaultPassword] = React.useState("");
 
   const [initData, setInitData] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);

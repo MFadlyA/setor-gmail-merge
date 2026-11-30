@@ -25,7 +25,7 @@ function fingerprintMasked(val: string): string {
 
 export function SuspiciousPatternsPanel({
   deposits,
-  defaultPassword = "winter1212",
+  defaultPassword = "",
   activeSearch,
   onSelectQuery,
 }: SuspiciousPatternsPanelProps) {
@@ -77,7 +77,7 @@ export function SuspiciousPatternsPanel({
       }
     >();
 
-    const normDefaultPw = String(defaultPassword || "winter1212").trim();
+    const normDefaultPw = String(defaultPassword || "").trim();
 
     for (const d of deposits) {
       const uName = String(d.userName || d.user_name || "Pengguna").trim();

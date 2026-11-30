@@ -239,7 +239,7 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
     })(),
   ]);
 
-  const defaultPassLower = String(config.default_password || "winter1212")
+  const defaultPassLower = String(config.default_password || "")
     .trim()
     .toLowerCase();
 
@@ -311,7 +311,7 @@ async function collectCurrentAnomalies(nowMs: number): Promise<DetectedAnomalyIt
       if (
         rawPass &&
         normGmail &&
-        !(cat === "good" && rawPass.toLowerCase() === defaultPassLower)
+        !(cat === "good" && defaultPassLower && rawPass.toLowerCase() === defaultPassLower)
       ) {
         const pwdDigest = shortSha256(`pwd:${rawPass}`);
         const set = pwdGroups.get(pwdDigest) || new Set<string>();

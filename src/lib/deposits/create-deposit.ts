@@ -129,8 +129,8 @@ export async function processUserDepositSubmission(
       : undefined;
 
   let authoritativePrice = cleanCategory === "bebas" ? 1000 : 1500;
-  let cmsDefaultPassword = "winter1212";
-  const { data: cfgRow } = await supabaseAdmin
+  let cmsDefaultPassword = "";
+  const { data: cfgRow, error: cfgErr } = await supabaseAdmin
     .from("app_settings")
     .select("value")
     .eq("key", "site_config")
@@ -169,7 +169,25 @@ export async function processUserDepositSubmission(
         cmsDefaultPassword = sanitizeInputText(parsed.default_password.trim(), 120);
       }
     } catch {
-      // fallback to defaults
+      // handled by fail-closed check below when default password is needed
+    }
+  }
+
+  // Fail closed when category `good` needs CMS default password but CMS value is missing/unreadable
+  if (cleanCategory === "good" && !rawPasswordInput && !legacyNotePassword && (cfgErr || !cmsDefaultPassword)) {
+    const anyItemMissingExplicitPw = !rawItemsInput || rawItemsInput.some(
+      (it: any) => !(typeof it?.password === "string" && it.password.trim())
+    );
+    if (anyItemMissingExplicitPw) {
+      return {
+        status: 503,
+        payload: {
+          success: false,
+          insertedCount: 0,
+          error:
+            "Konfigurasi password default CMS belum tersedia. Mohon hubungi Admin untuk mengisi default_password di CMS.",
+        },
+      };
     }
   }
 

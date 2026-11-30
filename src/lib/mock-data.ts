@@ -45,7 +45,7 @@ export const setorCategories: SetorCategory[] = [
   },
 ];
 
-export const defaultPassword = "winter1212";
+export const defaultPassword = "";
 
 export const rulesBannerText = "Cek Rules dulu sebelum setor";
 

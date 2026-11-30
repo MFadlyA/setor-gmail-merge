@@ -1397,7 +1397,7 @@ export default function DashboardOverviewPage() {
                 {/* Panel Pola Mencurigakan ("Perlu Diperiksa") */}
                 <SuspiciousPatternsPanel
                   deposits={data?.recentDeposits || []}
-                  defaultPassword={stats.defaultPassword || "winter1212"}
+                  defaultPassword={stats.defaultPassword || ""}
                   activeSearch={depositSearch}
                   onSelectQuery={(q) => {
                     setDepositSearch(q);

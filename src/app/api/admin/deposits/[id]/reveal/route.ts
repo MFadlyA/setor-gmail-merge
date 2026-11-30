@@ -4,7 +4,6 @@ import { requireAdminAuth } from "@/lib/security/auth-guard";
 import { sanitizeString } from "@/lib/security/sanitize";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { decryptCredential } from "@/lib/security/credential-crypto";
-import { DEFAULT_CONFIG } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
 
@@ -77,18 +76,30 @@ export async function POST(
           );
         }
       } else if ((deposit.category_id || "good") === "good") {
-        const { data: cfgRow } = await supabaseAdmin
+        const { data: cfgRow, error: cfgErr } = await supabaseAdmin
           .from("app_settings")
           .select("value")
           .eq("key", "site_config")
           .maybeSingle();
-        let defaultPw = DEFAULT_CONFIG.default_password;
-        if (cfgRow?.value) {
+        let defaultPw = "";
+        if (!cfgErr && cfgRow?.value) {
           try {
             const parsed =
               typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value;
-            if (parsed?.default_password) defaultPw = String(parsed.default_password);
+            if (typeof parsed?.default_password === "string" && parsed.default_password.trim()) {
+              defaultPw = parsed.default_password.trim();
+            }
           } catch {}
+        }
+        if (!defaultPw) {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Password setoran tidak tersimpan dan default_password di CMS belum dikonfigurasi.",
+            },
+            { status: 503, headers: { "Cache-Control": "no-store" } }
+          );
         }
         value = defaultPw;
       }

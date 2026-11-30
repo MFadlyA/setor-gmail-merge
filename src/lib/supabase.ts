@@ -827,7 +827,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   tax_dana: 0,
   tax_shopeepay_active: false,
   tax_shopeepay: 0,
-  default_password: "winter1212",
+  default_password: "",
   rule_status: "Wajib Fresh (baru dibuat)",
   rule_nama: "Wajib sama persis hasil generate",
   rule_usia: "Lahir 21+ tahun",
