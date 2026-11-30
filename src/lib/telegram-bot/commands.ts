@@ -57,7 +57,7 @@ import {
 } from "./format";
 import { findProfileByChatId, issueLinkCode, type LinkedTelegramProfile, unlinkChat } from "./link";
 import { SITE_BASE_URL, TELEGRAM_BOT_USERNAME } from "./public";
-import { clearChatSession, getChatSession, setChatSession } from "./sessions";
+import { clearChatSession, consumeChatSession, getChatSession, setChatSession } from "./sessions";
 import { loadSiteConfigForBot } from "./site-config";
 
 interface TelegramUpdateShape {
@@ -885,15 +885,15 @@ async function handleCallbackQuery(
 
   if (data.startsWith("u:wd:ok:")) {
     const nonce = data.slice("u:wd:ok:".length);
-    const session = await getChatSession(chatId);
-    if (!session || session.mode !== "wd_confirm" || session.nonce !== nonce) {
-      await answerCallbackQuery(cbId, "Sesi konfirmasi sudah kedaluwarsa.", true);
+    // Atomically claim & delete the confirmation session in ONE DB round-trip (anti double-tap race)
+    const session = await consumeChatSession(chatId, nonce);
+    if (!session) {
+      await answerCallbackQuery(cbId, "Sesi konfirmasi sudah kedaluwarsa atau sedang diproses.", true);
       return;
     }
 
     const banCheck = await checkLinkedUserBanStatus(profile.id);
     if (!banCheck.allowed) {
-      await clearChatSession(chatId);
       await answerCallbackQuery(cbId, banCheck.reason || "Akun Anda sedang diblokir.", true);
       if (messageId) {
         await editBotMessage(
@@ -905,8 +905,6 @@ async function handleCallbackQuery(
       return;
     }
 
-    // Consume session BEFORE executing withdrawal to prevent double-click race
-    await clearChatSession(chatId);
     await answerCallbackQuery(cbId, "Memproses penarikan...");
 
     if (messageId) {

@@ -105,3 +105,55 @@ export async function clearChatSession(chatId: string): Promise<void> {
     // Ignore if table not migrated
   }
 }
+
+export type WdConfirmSessionState = Extract<BotChatSessionState, { mode: "wd_confirm" }>;
+
+/**
+ * Atomically consumes a `wd_confirm` session matching `expectedNonce` in a single
+ * `DELETE ... WHERE chat_id = $1 AND state->>'nonce' = $2 AND expires_at > now() RETURNING state`
+ * statement so rapid double-taps or webhook retries cannot execute a withdrawal twice.
+ */
+export async function consumeChatSession(
+  chatId: string,
+  expectedNonce: string
+): Promise<WdConfirmSessionState | null> {
+  if (!chatId || !expectedNonce) return null;
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("telegram_bot_sessions")
+      .delete()
+      .eq("chat_id", chatId)
+      .eq("state->>mode", "wd_confirm")
+      .eq("state->>nonce", expectedNonce)
+      .gt("expires_at", nowIso)
+      .select("state");
+
+    if (!error) {
+      memorySessionFallback.delete(chatId);
+      if (!data || data.length === 0) return null;
+      const state = data[0]?.state as BotChatSessionState | undefined;
+      if (!state || state.mode !== "wd_confirm" || state.nonce !== expectedNonce) {
+        return null;
+      }
+      return state;
+    }
+  } catch {
+    // Fall through to memory fallback only if DB table is unavailable
+  }
+
+  const mem = memorySessionFallback.get(chatId);
+  if (
+    !mem ||
+    mem.expiresAtMs <= nowMs ||
+    mem.state.mode !== "wd_confirm" ||
+    mem.state.nonce !== expectedNonce
+  ) {
+    return null;
+  }
+  memorySessionFallback.delete(chatId);
+  return mem.state;
+}
