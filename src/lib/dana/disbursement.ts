@@ -495,6 +495,7 @@ export async function disburseToDana(params: {
 
   let lastCode = "UNKNOWN";
   let lastMessage = "";
+  let sawInconsistentRequest = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -529,17 +530,15 @@ export async function disburseToDana(params: {
         };
       }
 
-      // Spec A.8: 4043818 Inconsistent Request -> mark as Success, flag for DANA verification
+      // 4043818 Inconsistent Request: NEVER assume SUCCESS blindly — break to verify via queryTopUpStatus
       if (code === DANA_TOPUP_INCONSISTENT_SUCCESS_CODE) {
-        return {
-          outcome: "SUCCESS",
+        sawInconsistentRequest = true;
+        console.warn("[DANA_TOPUP_4043818_VERIFY]", {
+          partnerReferenceNo: params.partnerReferenceNo,
           responseCode: code,
-          responseMessage: lastMessage || "Inconsistent Request — ditandai Berhasil sesuai panduan DANA",
-          partnerReferenceNo: res.partnerReferenceNo || params.partnerReferenceNo,
-          referenceNo: res.referenceNo,
-          customerName: res.customerName,
-          inconsistentFlag: true,
-        };
+          responseMessage: lastMessage,
+        });
+        break;
       }
 
       if (code === "4033814") {
@@ -584,13 +583,13 @@ export async function disburseToDana(params: {
       lastMessage = parsed.responseMessage;
 
       if (parsed.responseCode === DANA_TOPUP_INCONSISTENT_SUCCESS_CODE) {
-        return {
-          outcome: "SUCCESS",
+        sawInconsistentRequest = true;
+        console.warn("[DANA_TOPUP_4043818_VERIFY]", {
+          partnerReferenceNo: params.partnerReferenceNo,
           responseCode: parsed.responseCode,
           responseMessage: parsed.responseMessage,
-          partnerReferenceNo: params.partnerReferenceNo,
-          inconsistentFlag: true,
-        };
+        });
+        break;
       }
 
       if (parsed.responseCode === "4033814") {
@@ -636,7 +635,7 @@ export async function disburseToDana(params: {
     }
   }
 
-  // Uncertain outcome after retries -> run immediate Customer Top Up Inquiry Status check
+  // Uncertain outcome (or 4043818 Inconsistent Request) -> verify authoritatively via Inquiry Status
   const statusCheck = await queryTopUpStatus(params.partnerReferenceNo);
   if (statusCheck.mappedOutcome === "SUCCESS") {
     return {
@@ -645,6 +644,7 @@ export async function disburseToDana(params: {
       responseMessage: statusCheck.transactionStatusDesc || "Verified Success via Inquiry Status",
       partnerReferenceNo: params.partnerReferenceNo,
       referenceNo: statusCheck.originalReferenceNo,
+      ...(sawInconsistentRequest ? { inconsistentFlag: true } : {}),
     };
   }
   if (statusCheck.mappedOutcome === "FAILED") {
@@ -660,8 +660,12 @@ export async function disburseToDana(params: {
   return {
     outcome: "PENDING_RECONCILE",
     responseCode: lastCode,
-    responseMessage: lastMessage || "Menunggu kepastian status dari server DANA",
+    responseMessage:
+      (sawInconsistentRequest
+        ? "4043818 Inconsistent Request — menunggu verifikasi rekonsiliasi status DANA"
+        : lastMessage) || "Menunggu kepastian status dari server DANA",
     partnerReferenceNo: params.partnerReferenceNo,
+    ...(sawInconsistentRequest ? { inconsistentFlag: true } : {}),
   };
 }
 
