@@ -1,6 +1,8 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
-const BOT_STATE_KEY = "telegram_bot_state";
+const BOT_STATE_TABLE = "telegram_bot_state";
+const BOT_STATE_ROW_KEY = "default";
+const LEGACY_APP_SETTINGS_KEY = "telegram_bot_state";
 
 export interface BotState {
   last_activity_flush_at?: string;
@@ -12,16 +14,10 @@ export interface BotState {
   anomaly_sent_map?: Record<string, string>;
 }
 
-export async function loadBotState(): Promise<BotState> {
+function parseBotStateValue(value: unknown): BotState {
+  if (!value) return {};
   try {
-    const { data, error } = await supabaseAdmin
-      .from("app_settings")
-      .select("value")
-      .eq("key", BOT_STATE_KEY)
-      .maybeSingle();
-
-    if (error || !data?.value) return {};
-    const parsed = typeof data.value === "string" ? JSON.parse(data.value) : data.value;
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
     if (!parsed || typeof parsed !== "object") return {};
     return parsed as BotState;
   } catch {
@@ -29,14 +25,54 @@ export async function loadBotState(): Promise<BotState> {
   }
 }
 
-export async function saveBotState(state: BotState): Promise<void> {
+export async function loadBotState(): Promise<BotState> {
   try {
+    // Primary: dedicated service-role-only `telegram_bot_state` table
+    const { data, error } = await supabaseAdmin
+      .from(BOT_STATE_TABLE)
+      .select("value")
+      .eq("key", BOT_STATE_ROW_KEY)
+      .maybeSingle();
+
+    if (!error) {
+      return parseBotStateValue(data?.value);
+    }
+
+    // Fallback when `20261201_batch3_rls_and_privileges.sql` has not yet been applied
+    const { data: legacy, error: legacyErr } = await supabaseAdmin
+      .from("app_settings")
+      .select("value")
+      .eq("key", LEGACY_APP_SETTINGS_KEY)
+      .maybeSingle();
+
+    if (legacyErr || !legacy?.value) return {};
+    return parseBotStateValue(legacy.value);
+  } catch {
+    return {};
+  }
+}
+
+export async function saveBotState(state: BotState): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    const { error } = await supabaseAdmin.from(BOT_STATE_TABLE).upsert(
+      {
+        key: BOT_STATE_ROW_KEY,
+        value: state,
+        updated_at: nowIso,
+      },
+      { onConflict: "key" }
+    );
+
+    if (!error) return;
+
+    // Fallback when migration has not yet been applied
     await supabaseAdmin.from("app_settings").upsert(
       {
-        key: BOT_STATE_KEY,
+        key: LEGACY_APP_SETTINGS_KEY,
         value: state,
         description: "State internal bot Telegram (timestamp saja)",
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       },
       { onConflict: "key" }
     );
