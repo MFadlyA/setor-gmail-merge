@@ -1,21 +1,7 @@
 import type { NextConfig } from "next";
 
-const isDev = process.env.NODE_ENV === "development";
-
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com https://challenges.cloudflare.com https://static.cloudflareinsights.com https://telegram.org https://oauth.telegram.org`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https: https://*.supabase.co https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://images.unsplash.com https://cdn.jsdelivr.net",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://oauth2.googleapis.com https://cloudflareinsights.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://telegram.org https://oauth.telegram.org",
-  "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://oauth.telegram.org https://telegram.org",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "object-src 'none'",
-].join("; ");
-
+// Nonce-based Content-Security-Policy is emitted dynamically per request by `src/proxy.ts`
+// so every response carries a fresh cryptographic nonce for script execution.
 const securityHeaders = [
   {
     key: "Strict-Transport-Security",
@@ -53,10 +39,6 @@ const securityHeaders = [
     key: "X-Permitted-Cross-Domain-Policies",
     value: "none",
   },
-  {
-    key: "Content-Security-Policy",
-    value: contentSecurityPolicy,
-  },
 ];
 
 const nextConfig: NextConfig = {
@@ -84,10 +66,7 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/telegram/:path*",
-        headers: securityHeaders.filter(header => header.key !== "X-Frame-Options").map(header =>
-          header.key === "Content-Security-Policy"
-            ? { ...header, value: header.value.replace("frame-ancestors 'none'", "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org") }
-            : header),
+        headers: securityHeaders.filter((header) => header.key !== "X-Frame-Options"),
       },
     ];
   },

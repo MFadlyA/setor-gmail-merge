@@ -16,10 +16,16 @@ function isVulnerabilityScanPath(pathname: string): boolean {
 
 const isDev = process.env.NODE_ENV === "development";
 
-function buildCsp(allowTelegramFrame: boolean): string {
+function generateCspNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Buffer.from(bytes).toString("base64");
+}
+
+function buildCsp(allowTelegramFrame: boolean, nonce: string): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com https://challenges.cloudflare.com https://static.cloudflareinsights.com https://telegram.org https://oauth.telegram.org`,
+    `script-src 'self' 'nonce-${nonce}'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com https://challenges.cloudflare.com https://static.cloudflareinsights.com https://telegram.org https://oauth.telegram.org`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https: https://*.supabase.co https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://images.unsplash.com https://cdn.jsdelivr.net",
@@ -37,9 +43,10 @@ function buildCsp(allowTelegramFrame: boolean): string {
 
 function applySecurityHeaders(
   response: NextResponse,
-  allowTelegramFrame = false
+  allowTelegramFrame = false,
+  nonce = generateCspNonce()
 ): NextResponse {
-  response.headers.set("Content-Security-Policy", buildCsp(allowTelegramFrame));
+  response.headers.set("Content-Security-Policy", buildCsp(allowTelegramFrame, nonce));
   response.headers.set(
     "Strict-Transport-Security",
     "max-age=31536000; includeSubDomains; preload"
@@ -238,10 +245,20 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // 2. Normal progression with security headers applied
-  const response = NextResponse.next();
+  // 2. Normal progression with per-request CSP nonce propagated to Next.js SSR & outgoing headers
   const isTelegramMiniApp = pathname.startsWith("/telegram/");
-  return applySecurityHeaders(response, isTelegramMiniApp);
+  const nonce = generateCspNonce();
+  const cspHeader = buildCsp(isTelegramMiniApp, nonce);
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", cspHeader);
+
+  const response = NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
+  return applySecurityHeaders(response, isTelegramMiniApp, nonce);
 }
 
 export const config = {
