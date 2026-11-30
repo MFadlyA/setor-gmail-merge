@@ -103,6 +103,32 @@ export async function executeUserWithdrawal(
     };
   }
 
+  // Always verify authoritative ban status from Supabase Auth (never rely solely on caller params)
+  const { data: authLookup, error: authLookupErr } =
+    await supabaseAdmin.auth.admin.getUserById(userId);
+  if (authLookupErr || !authLookup?.user) {
+    return {
+      status: 403,
+      payload: {
+        success: false,
+        error: "Status akun tidak dapat diverifikasi. Penarikan dibatalkan demi keamanan.",
+      },
+    };
+  }
+  const authoritativeBannedUntil = authLookup.user.banned_until;
+  if (
+    authoritativeBannedUntil &&
+    new Date(authoritativeBannedUntil).getTime() > Date.now()
+  ) {
+    return {
+      status: 403,
+      payload: {
+        success: false,
+        error: "Akun Anda sedang diblokir dari melakukan penarikan.",
+      },
+    };
+  }
+
   const cleanMethod = sanitizeInputText(method, 20).toUpperCase();
   if (cleanMethod !== "DANA") {
     return {

@@ -202,7 +202,44 @@ async function promptUnlinkedAccount(chatId: string): Promise<void> {
   );
 }
 
-async function startSetorFlow(chatId: string): Promise<void> {
+async function checkLinkedUserBanStatus(
+  userId: string
+): Promise<{ allowed: boolean; bannedUntil: string | null; reason?: string }> {
+  try {
+    const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+    if (error || !data?.user) {
+      return {
+        allowed: false,
+        bannedUntil: null,
+        reason: "Status akun tidak dapat diverifikasi saat ini. Silakan coba lagi nanti.",
+      };
+    }
+    const bannedUntil = data.user.banned_until ?? null;
+    if (bannedUntil && new Date(bannedUntil).getTime() > Date.now()) {
+      return {
+        allowed: false,
+        bannedUntil,
+        reason: "Akun Anda sedang diblokir oleh Administrator.",
+      };
+    }
+    return { allowed: true, bannedUntil };
+  } catch {
+    return {
+      allowed: false,
+      bannedUntil: null,
+      reason: "Status akun tidak dapat diverifikasi saat ini. Silakan coba lagi nanti.",
+    };
+  }
+}
+
+async function startSetorFlow(chatId: string, profile: LinkedTelegramProfile): Promise<void> {
+  const banCheck = await checkLinkedUserBanStatus(profile.id);
+  if (!banCheck.allowed) {
+    await clearChatSession(chatId);
+    await sendBotMessage(chatId, `⛔ ${escapeHtml(banCheck.reason || "Akses ditolak.")}`);
+    return;
+  }
+
   const { config } = await loadSiteConfigForBot();
   if (config.is_maintenance_mode) {
     await sendBotMessage(
@@ -244,12 +281,20 @@ async function startSetorFlow(chatId: string): Promise<void> {
 
 async function handleSetorEmailsInput(
   chatId: string,
+  profile: LinkedTelegramProfile,
   categoryId: "good" | "bebas",
   rawText: string
 ): Promise<void> {
   if (/^(?:batal|cancel)$/i.test(rawText.trim())) {
     await clearChatSession(chatId);
     await sendBotMessage(chatId, `✅ Sesi setor dibatalkan.`);
+    return;
+  }
+
+  const banCheck = await checkLinkedUserBanStatus(profile.id);
+  if (!banCheck.allowed) {
+    await clearChatSession(chatId);
+    await sendBotMessage(chatId, `⛔ ${escapeHtml(banCheck.reason || "Akses ditolak.")}`);
     return;
   }
 
@@ -329,6 +374,13 @@ async function handleSetorEmailsInput(
 }
 
 async function startUserWdFlow(chatId: string, profile: LinkedTelegramProfile): Promise<void> {
+  const banCheck = await checkLinkedUserBanStatus(profile.id);
+  if (!banCheck.allowed) {
+    await clearChatSession(chatId);
+    await sendBotMessage(chatId, `⛔ ${escapeHtml(banCheck.reason || "Akses ditolak.")}`);
+    return;
+  }
+
   const [{ config }, walletRes, profRes] = await Promise.all([
     loadSiteConfigForBot(),
     supabaseAdmin
@@ -473,6 +525,15 @@ async function prepareWdConfirmationStep(
   rawAmountInput: string | number,
   editMessageId?: number
 ): Promise<void> {
+  const banCheck = await checkLinkedUserBanStatus(profile.id);
+  if (!banCheck.allowed) {
+    await clearChatSession(chatId);
+    const msg = `⛔ ${escapeHtml(banCheck.reason || "Akun Anda sedang diblokir oleh Administrator.")}`;
+    if (editMessageId) await editBotMessage(chatId, editMessageId, msg);
+    else await sendBotMessage(chatId, msg);
+    return;
+  }
+
   const numericStr = String(rawAmountInput).replace(/[^\d]/g, "");
   const parsedAmount = Number(numericStr);
 
@@ -772,6 +833,13 @@ async function handleCallbackQuery(
   }
 
   if (data === "u:setor:cat:good" || data === "u:setor:cat:bebas") {
+    const banCheck = await checkLinkedUserBanStatus(profile.id);
+    if (!banCheck.allowed) {
+      await clearChatSession(chatId);
+      await answerCallbackQuery(cbId, banCheck.reason || "Akses ditolak.", true);
+      return;
+    }
+
     const categoryId: "good" | "bebas" = data.endsWith(":bebas") ? "bebas" : "good";
     await setChatSession(chatId, { mode: "setor_email", categoryId });
     await answerCallbackQuery(cbId, categoryLabel(categoryId));
@@ -823,6 +891,20 @@ async function handleCallbackQuery(
       return;
     }
 
+    const banCheck = await checkLinkedUserBanStatus(profile.id);
+    if (!banCheck.allowed) {
+      await clearChatSession(chatId);
+      await answerCallbackQuery(cbId, banCheck.reason || "Akun Anda sedang diblokir.", true);
+      if (messageId) {
+        await editBotMessage(
+          chatId,
+          messageId,
+          `⛔ ${escapeHtml(banCheck.reason || "Akun Anda sedang diblokir oleh Administrator.")}`
+        );
+      }
+      return;
+    }
+
     // Consume session BEFORE executing withdrawal to prevent double-click race
     await clearChatSession(chatId);
     await answerCallbackQuery(cbId, "Memproses penarikan...");
@@ -846,6 +928,7 @@ async function handleCallbackQuery(
     const execRes = await executeUserWithdrawal({
       userId: profile.id,
       userEmail: profDetail?.email ? String(profDetail.email) : null,
+      bannedUntil: banCheck.bannedUntil,
       method: "DANA",
       accountNumber: session.phone,
       amount: session.amount,
@@ -1018,7 +1101,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
         await promptUnlinkedAccount(chatId);
         return;
       }
-      await startSetorFlow(chatId);
+      await startSetorFlow(chatId, profile);
       return;
     }
 
@@ -1379,7 +1462,7 @@ export async function handleTelegramUpdate(rawUpdate: unknown): Promise<void> {
   // Conversational wizard state handling for non-command text
   if (activeSession && profile) {
     if (activeSession.mode === "setor_email") {
-      await handleSetorEmailsInput(chatId, activeSession.categoryId, text);
+      await handleSetorEmailsInput(chatId, profile, activeSession.categoryId, text);
       return;
     }
 
