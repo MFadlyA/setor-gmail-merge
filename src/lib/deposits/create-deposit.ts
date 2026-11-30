@@ -214,7 +214,7 @@ export async function processUserDepositSubmission(
     };
   }
 
-  await supabaseAdmin.from("setor_categories").upsert(
+  await supabaseAdmin.from("deposit_categories").upsert(
     {
       id: cleanCategory,
       label: cleanCategory === "bebas" ? "Gmail Lama" : "Gmail Fresh",
@@ -243,6 +243,10 @@ export async function processUserDepositSubmission(
   }
 
   const seenNormalized = new Set<string>();
+  const credByNormalized = new Map<
+    string,
+    { password: string | null; totp_secret: string | null }
+  >();
   const candidateRecords = rawPairs
     .filter((pair) => isValidStrictGmail(pair.email))
     .map((pair) => {
@@ -251,12 +255,17 @@ export async function processUserDepositSubmission(
       const normalized =
         atIdx !== -1 ? clean.slice(0, atIdx).replace(/\./g, "") + "@gmail.com" : clean;
 
+      if (!credByNormalized.has(normalized)) {
+        credByNormalized.set(normalized, {
+          password: pair.password,
+          totp_secret: pair.totp_secret,
+        });
+      }
+
       return {
         user_id: ctx.userId,
         gmail: clean,
         normalized_gmail: normalized,
-        password: pair.password,
-        totp_secret: pair.totp_secret,
         category_id: cleanCategory,
         status: "pending",
         amount: authoritativePrice,
@@ -310,44 +319,12 @@ export async function processUserDepositSubmission(
     };
   }
 
-  let { data: inserted, error: insertErr } = await supabaseAdmin
+  const { data: inserted, error: insertErr } = await supabaseAdmin
     .from("deposits")
     .insert(records)
-    .select("id");
+    .select("id, normalized_gmail");
 
-  const missingCols = new Set<string>();
-  for (
-    let attempt = 0;
-    attempt < 3 && insertErr && /totp_secret|password|contact_info/i.test(insertErr.message || "");
-    attempt++
-  ) {
-    const errMsg = insertErr.message || "";
-    if (/totp_secret/i.test(errMsg)) missingCols.add("totp_secret");
-    if (/password/i.test(errMsg)) missingCols.add("password");
-    if (/contact_info/i.test(errMsg)) missingCols.add("contact_info");
-
-    const legacyRecords = records.map(({ password, totp_secret, contact_info, ...rest }: any) => {
-      const noteParts: string[] = [];
-      if (rest.note) noteParts.push(rest.note);
-      if (missingCols.has("password") && password) noteParts.push(`Password: ${password}`);
-      if (missingCols.has("totp_secret") && totp_secret) noteParts.push(`2FA: ${totp_secret}`);
-      if (missingCols.has("contact_info") && contact_info)
-        noteParts.push(`Kontak: ${contact_info}`);
-      return {
-        ...rest,
-        ...(missingCols.has("password") ? {} : { password }),
-        ...(missingCols.has("totp_secret") ? {} : { totp_secret }),
-        ...(missingCols.has("contact_info") || !contact_info ? {} : { contact_info }),
-        ...(noteParts.length > 0 ? { note: noteParts.join(" | ") } : {}),
-      };
-    });
-
-    const retry = await supabaseAdmin.from("deposits").insert(legacyRecords).select("id");
-    inserted = retry.data;
-    insertErr = retry.error;
-  }
-
-  if (insertErr) {
+  if (insertErr || !inserted || inserted.length === 0) {
     console.error("[USER DEPOSITS INSERT ERROR]", insertErr);
     return {
       status: 500,
@@ -359,12 +336,40 @@ export async function processUserDepositSubmission(
     };
   }
 
+  const credentialRows = inserted.map((row: { id: string; normalized_gmail: string }) => {
+    const cred = credByNormalized.get(String(row.normalized_gmail || "").toLowerCase());
+    return {
+      deposit_id: row.id,
+      password: cred?.password ?? null,
+      totp_secret: cred?.totp_secret ?? null,
+    };
+  });
+
+  const { error: credErr } = await supabaseAdmin
+    .from("deposit_credentials")
+    .upsert(credentialRows, { onConflict: "deposit_id" });
+
+  if (credErr) {
+    console.error("[USER DEPOSITS CREDENTIALS INSERT ERROR]", {
+      depositIds: inserted.map((r: { id: string }) => r.id),
+      error: credErr,
+    });
+    return {
+      status: 500,
+      payload: {
+        success: false,
+        insertedCount: 0,
+        error: "Gagal menyimpan kredensial akun setoran. Silakan hubungi Admin.",
+      },
+    };
+  }
+
   return {
     status: 200,
     payload: {
       success: true,
-      insertedCount: inserted?.length || records.length,
-      insertedIds: (inserted || []).map((r: { id: string }) => r.id),
+      insertedCount: inserted.length,
+      insertedIds: inserted.map((r: { id: string }) => r.id),
       categoryId: cleanCategory,
       pricePerAccount: authoritativePrice,
     },
