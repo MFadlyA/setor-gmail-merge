@@ -10,6 +10,7 @@ import {
   encryptCredential,
   isCredentialEncryptionConfigured,
 } from "@/lib/security/credential-crypto";
+import { findActiveEmailRequestForCategory } from "@/lib/email-requests";
 
 export interface DepositSubmissionContext {
   userId: string;
@@ -28,6 +29,7 @@ export interface DepositSubmissionResult {
     insertedIds?: string[];
     categoryId?: "good" | "bebas";
     pricePerAccount?: number;
+    requestId?: string;
     error?: string;
   };
 }
@@ -236,11 +238,23 @@ export async function processUserDepositSubmission(
     };
   }
 
+  const baseCmsPrice = authoritativePrice;
+  const activeEmailRequest = await findActiveEmailRequestForCategory(cleanCategory);
+  const activeRequestId = activeEmailRequest ? activeEmailRequest.id : null;
+  if (
+    activeEmailRequest &&
+    Number.isFinite(activeEmailRequest.price_per_account) &&
+    activeEmailRequest.price_per_account >= 500 &&
+    activeEmailRequest.price_per_account <= 100_000
+  ) {
+    authoritativePrice = Math.floor(activeEmailRequest.price_per_account);
+  }
+
   await supabaseAdmin.from("deposit_categories").upsert(
     {
       id: cleanCategory,
       label: cleanCategory === "bebas" ? "Gmail Lama" : "Gmail Fresh",
-      price: authoritativePrice,
+      price: baseCmsPrice,
       is_active: true,
     },
     { onConflict: "id" }
@@ -291,6 +305,7 @@ export async function processUserDepositSubmission(
         category_id: cleanCategory,
         status: "pending",
         amount: authoritativePrice,
+        ...(activeRequestId ? { request_id: activeRequestId } : {}),
         ...(cleanContactInfo ? { contact_info: cleanContactInfo } : {}),
         ...(cleanNote ? { note: cleanNote } : {}),
       };
@@ -437,6 +452,7 @@ export async function processUserDepositSubmission(
       insertedIds: inserted.map((r: { id: string }) => r.id),
       categoryId: cleanCategory,
       pricePerAccount: authoritativePrice,
+      ...(activeRequestId ? { requestId: activeRequestId } : {}),
     },
   };
 }

@@ -6,6 +6,7 @@ import { logAuditEvent } from "@/lib/security/audit-logger";
 import { logUserActivity } from "@/lib/security/activity-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
 import { applyWalletDeltaAtomic } from "@/lib/wallet/atomic";
+import { incrementEmailRequestFulfilled } from "@/lib/email-requests";
 import { runInBackground, sendAdminMessage } from "@/lib/telegram-bot/api";
 import { escapeHtml, formatRupiah } from "@/lib/telegram-bot/format";
 import {
@@ -265,7 +266,7 @@ async function updateSingleDepositStatus(params: {
 
   const { data: deposit, error: fetchErr } = await supabaseAdmin
     .from("deposits")
-    .select("id, user_id, gmail, status, check_status, amount, note")
+    .select("id, user_id, gmail, status, check_status, amount, note, request_id")
     .eq("id", id)
     .maybeSingle();
 
@@ -358,6 +359,10 @@ async function updateSingleDepositStatus(params: {
       description: `Setoran akun Gmail (${deposit.gmail}) berhasil diverifikasi oleh Admin.`,
       status: "success",
     });
+
+    if (deposit.request_id) {
+      await incrementEmailRequestFulfilled(String(deposit.request_id));
+    }
   }
 
   await logAuditEvent({

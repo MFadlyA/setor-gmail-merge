@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { incrementEmailRequestFulfilled } from "@/lib/email-requests";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { isDanaConfigured } from "@/lib/dana/client";
 import {
@@ -254,7 +255,7 @@ export async function adminBotUpdateDepositStatus(params: {
 
   const { data: deposit, error: fetchErr } = await supabaseAdmin
     .from("deposits")
-    .select("id, user_id, gmail, category_id, amount, status")
+    .select("id, user_id, gmail, category_id, amount, status, request_id")
     .eq("id", depositId)
     .maybeSingle();
 
@@ -337,6 +338,10 @@ export async function adminBotUpdateDepositStatus(params: {
       description: `Setoran akun Gmail (${deposit.gmail}) berhasil diverifikasi oleh Admin.`,
       status: "success",
     });
+
+    if (deposit.request_id) {
+      await incrementEmailRequestFulfilled(String(deposit.request_id));
+    }
   }
 
   const adminProfile = await findProfileByChatId(adminChatId);
