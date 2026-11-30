@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import * as Sentry from "@sentry/nextjs";
+import { captureSentryException } from "@/lib/security/sentry-lite";
 
 export default function GlobalError({
   error,
@@ -13,16 +13,11 @@ export default function GlobalError({
   React.useEffect(() => {
     const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
     if (!dsn) return;
-    try {
-      Sentry.init({
-        dsn,
-        enabled: true,
-        tracesSampleRate: 0.1,
-      });
-      Sentry.captureException(error);
-    } catch {
-      // Ignore client error reporting failures
-    }
+    void captureSentryException(error, {
+      dsn,
+      tags: { boundary: "global-error" },
+      extra: error.digest ? { digest: error.digest } : undefined,
+    });
   }, [error]);
 
   return (

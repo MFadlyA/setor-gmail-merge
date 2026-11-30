@@ -1,7 +1,7 @@
-import * as Sentry from "@sentry/nextjs/cloudflare";
 import { notifySecurityAlert } from "@/lib/telegram";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import { readServerEnv } from "@/lib/supabase/admin";
+import { captureSentryException } from "@/lib/security/sentry-lite";
 
 export interface ReportServerErrorInput {
   route: string;
@@ -14,7 +14,7 @@ export interface ReportServerErrorInput {
 
 /**
  * Reports unexpected 5xx server errors:
- * 1. Sends to Sentry when `SENTRY_DSN` is configured in environment.
+ * 1. Sends to Sentry via lightweight HTTP store API when `SENTRY_DSN` is configured.
  * 2. Always records `SERVER_ERROR_5XX` in `audit_logs` + triggers Telegram CRITICAL alert
  *    as an immediate operational alert / fallback when `SENTRY_DSN` is unset.
  */
@@ -27,7 +27,9 @@ export async function reportServerError5xx(input: ReportServerErrorInput): Promi
 
   if (dsn) {
     try {
-      Sentry.captureException(errObj, {
+      await captureSentryException(errObj, {
+        dsn,
+        environment: readServerEnv("DANA_ENV") === "production" ? "production" : "sandbox",
         tags: { route: input.route },
         extra: {
           actorId: input.actorId || undefined,

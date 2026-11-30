@@ -1,4 +1,3 @@
-import { withSentry } from "@sentry/nextjs/cloudflare";
 import handler from "./.open-next/worker.js";
 
 export {
@@ -23,6 +22,56 @@ async function signCronPayload(secret, message) {
   return Array.from(new Uint8Array(sigBuf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * Lightweight zero-dependency Sentry HTTP event forwarder for uncaught Worker errors (P-2).
+ */
+async function captureWorkerSentryException(env, err, tags) {
+  const rawDsn = env?.SENTRY_DSN;
+  if (!rawDsn || typeof rawDsn !== "string") return;
+  try {
+    const parsed = new URL(rawDsn.trim());
+    const publicKey = parsed.username;
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const projectId = segments.pop();
+    if (!publicKey || !projectId) return;
+    const basePath = segments.length > 0 ? `/${segments.join("/")}` : "";
+    const endpoint = `${parsed.protocol}//${parsed.host}${basePath}/api/${projectId}/store/`;
+
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const eventId = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    const errObj = err instanceof Error ? err : new Error(String(err || "Worker uncaught error"));
+    await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sentry-Auth": `Sentry sentry_version=7, sentry_key=${publicKey}, sentry_client=setorgmail-worker/1.0`,
+      },
+      body: JSON.stringify({
+        event_id: eventId,
+        timestamp: Math.floor(Date.now() / 1000),
+        platform: "javascript",
+        level: "error",
+        environment: env?.DANA_ENV === "production" ? "production" : "sandbox",
+        exception: {
+          values: [
+            {
+              type: errObj.name || "Error",
+              value: (errObj.message || "Worker error").slice(0, 1000),
+            },
+          ],
+        },
+        tags,
+      }),
+    });
+  } catch {
+    // Non-blocking error telemetry
+  }
 }
 
 const ALERT_5XX_COOLDOWN_MS = 60_000;
@@ -79,16 +128,22 @@ const workerEntrypoint = {
       return response;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const alertPromise = notifyWorker5xxTelegram(
-        env,
-        url.pathname,
-        `${request.method} ${url.pathname} (Uncaught)`,
-        msg
-      );
+      const reportPromise = Promise.all([
+        notifyWorker5xxTelegram(
+          env,
+          url.pathname,
+          `${request.method} ${url.pathname} (Uncaught)`,
+          msg
+        ),
+        captureWorkerSentryException(env, err, {
+          pathname: url.pathname,
+          method: request.method,
+        }),
+      ]);
       if (ctx && typeof ctx.waitUntil === "function") {
-        ctx.waitUntil(alertPromise);
+        ctx.waitUntil(reportPromise);
       } else {
-        await alertPromise;
+        await reportPromise;
       }
       throw err;
     }
@@ -141,13 +196,4 @@ const workerEntrypoint = {
   },
 };
 
-export default withSentry(
-  (env) => ({
-    dsn: env?.SENTRY_DSN || undefined,
-    enabled: Boolean(env?.SENTRY_DSN),
-    environment: env?.DANA_ENV === "production" ? "production" : "sandbox",
-    tracesSampleRate: 0.1,
-    sendDefaultPii: false,
-  }),
-  workerEntrypoint
-);
+export default workerEntrypoint;

@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.20.18",
-    "@sentry/nextjs": "^11.20.0",
     "@supabase/supabase-js": "^2.117.2",
     "@types/gsap": "^1.20.2",
     "class-variance-authority": "^0.7.1",
