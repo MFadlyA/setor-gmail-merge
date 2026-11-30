@@ -250,7 +250,11 @@ export function AuthCard({
     setIsLoading(true);
     try {
       const res = await fetch("/api/auth/email", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
         body: JSON.stringify({ action: mode, email, password, name: registering ? registerForm.name : undefined, token }),
       });
       const result = await res.json();

@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getSupabaseAdminConfig, readServerEnv } from "@/lib/supabase/admin";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/security/rate-limiter";
+import { validateCsrf } from "@/lib/security/csrf";
 import { isKnownAdminEmail } from "@/lib/admin-whitelist";
 import { logUserActivity } from "@/lib/security/activity-logger";
 
 const reject = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 export async function POST(req: NextRequest) {
+  if (!validateCsrf(req).valid)
+    return reject("Validasi keamanan permintaan gagal.", 403);
   if (!checkRateLimit(req, RATE_LIMITS.AUTH, "email_auth").success)
     return reject("Terlalu banyak percobaan. Coba lagi sebentar.", 429);
   const body = await req.json().catch(() => null);
