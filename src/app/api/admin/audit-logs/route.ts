@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (actorFilter) {
-      const escaped = actorFilter.replace(/[%_,]/g, "");
+      const escaped = actorFilter.replace(/[^a-zA-Z0-9@.\-_:\s]/g, "").trim();
       if (escaped) {
         query = query.or(
           `actor_email.ilike.%${escaped}%,actor_id.ilike.%${escaped}%,target_id.ilike.%${escaped}%`
