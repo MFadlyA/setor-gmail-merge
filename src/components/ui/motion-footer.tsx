@@ -3,8 +3,6 @@
 import { parseCmsVideo } from "@/lib/cms-video";
 import * as React from "react";
 import { useEffect, useRef } from "react";
-import { gsap } from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { cn } from "@/lib/utils";
 import { type SiteConfig, DEFAULT_SITE_CONFIG } from "@/lib/supabase";
 import {
@@ -29,11 +27,6 @@ function formatShowcaseTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-// Register ScrollTrigger safely for React
-if (typeof window !== "undefined") {
-  gsap.registerPlugin(ScrollTrigger);
 }
 
 const STYLES = `
@@ -212,52 +205,30 @@ export const MagneticButton = React.forwardRef<HTMLElement, MagneticButtonProps>
     const localRef = useRef<HTMLElement>(null);
 
     useEffect(() => {
-      if (typeof window !== "undefined") {
-        const element = localRef.current;
-        if (!element) return;
+      if (typeof window === "undefined") return;
+      const element = localRef.current;
+      if (!element) return;
 
-        const ctx = gsap.context(() => {
-          const handleMouseMove = (e: MouseEvent) => {
-            const rect = element.getBoundingClientRect();
-            const h = rect.width / 2;
-            const w = rect.height / 2;
-            const x = e.clientX - rect.left - h;
-            const y = e.clientY - rect.top - w;
+      const handleMouseMove = (e: MouseEvent) => {
+        const rect = element.getBoundingClientRect();
+        const x = e.clientX - rect.left - rect.width / 2;
+        const y = e.clientY - rect.top - rect.height / 2;
+        element.style.transition = "transform 280ms cubic-bezier(0.16, 1, 0.3, 1)";
+        element.style.transform = `translate3d(${(x * 0.24).toFixed(2)}px, ${(y * 0.24).toFixed(2)}px, 0) scale(1.03)`;
+      };
 
-            gsap.to(element, {
-              x: x * 0.28,
-              y: y * 0.28,
-              rotationX: -y * 0.1,
-              rotationY: x * 0.1,
-              scale: 1.03,
-              ease: "power2.out",
-              duration: 0.35,
-            });
-          };
+      const handleMouseLeave = () => {
+        element.style.transition = "transform 520ms cubic-bezier(0.22, 1.4, 0.36, 1)";
+        element.style.transform = "translate3d(0, 0, 0) scale(1)";
+      };
 
-          const handleMouseLeave = () => {
-            gsap.to(element, {
-              x: 0,
-              y: 0,
-              rotationX: 0,
-              rotationY: 0,
-              scale: 1,
-              ease: "elastic.out(1, 0.35)",
-              duration: 1,
-            });
-          };
+      element.addEventListener("mousemove", handleMouseMove);
+      element.addEventListener("mouseleave", handleMouseLeave);
 
-          element.addEventListener("mousemove", handleMouseMove as any);
-          element.addEventListener("mouseleave", handleMouseLeave);
-
-          return () => {
-            element.removeEventListener("mousemove", handleMouseMove as any);
-            element.removeEventListener("mouseleave", handleMouseLeave);
-          };
-        }, element);
-
-        return () => ctx.revert();
-      }
+      return () => {
+        element.removeEventListener("mousemove", handleMouseMove);
+        element.removeEventListener("mouseleave", handleMouseLeave);
+      };
     }, []);
 
     return (
@@ -483,51 +454,42 @@ export function CinematicFooter({
   }, [videoUrl, youtubeEmbedUrl]);
 
   useEffect(() => {
-    if (typeof window !== "undefined" && wrapperRef.current) {
-      const ctx = gsap.context(() => {
-        if (isOnePage) {
-          gsap.fromTo(
-            giantTextRef.current,
-            { y: "4vh", scale: 0.92, opacity: 0 },
-            { y: "0vh", scale: 1, opacity: 1, duration: 1.2, ease: "power2.out" }
-          );
+    if (typeof window === "undefined" || !wrapperRef.current) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
-          if (heroLeftRef.current) {
-            gsap.fromTo(
-              heroLeftRef.current,
-              { x: -30, opacity: 0 },
-              { x: 0, opacity: 1, duration: 0.9, ease: "power3.out" }
-            );
-          }
-
-          if (heroRightRef.current) {
-            gsap.fromTo(
-              heroRightRef.current,
-              { x: 30, opacity: 0 },
-              { x: 0, opacity: 1, duration: 0.9, delay: 0.15, ease: "power3.out" }
-            );
-          }
-        } else {
-          gsap.fromTo(
-            giantTextRef.current,
-            { y: "8vh", scale: 0.85, opacity: 0 },
-            {
-              y: "0vh",
-              scale: 1,
-              opacity: 1,
-              ease: "power1.out",
-              scrollTrigger: {
-                trigger: wrapperRef.current,
-                start: "top 80%",
-                end: "bottom bottom",
-                scrub: 1,
-              },
-            }
-          );
+    const animateIn = (el: HTMLElement | null, fromTransform: string, durationMs: number, delayMs = 0) => {
+      if (!el || typeof el.animate !== "function") return;
+      el.animate(
+        [
+          { transform: fromTransform, opacity: 0 },
+          { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        ],
+        {
+          duration: durationMs,
+          delay: delayMs,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "both",
         }
-      }, wrapperRef);
+      );
+    };
 
-      return () => ctx.revert();
+    if (isOnePage) {
+      animateIn(giantTextRef.current, "translate3d(0, 4vh, 0) scale(0.92)", 1000, 0);
+      animateIn(heroLeftRef.current, "translate3d(-28px, 0, 0)", 800, 0);
+      animateIn(heroRightRef.current, "translate3d(28px, 0, 0)", 800, 140);
+    } else if (typeof IntersectionObserver !== "undefined") {
+      const target = wrapperRef.current;
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            animateIn(giantTextRef.current, "translate3d(0, 6vh, 0) scale(0.88)", 900, 0);
+            obs.disconnect();
+          }
+        },
+        { threshold: 0.15 }
+      );
+      obs.observe(target);
+      return () => obs.disconnect();
     }
   }, [isOnePage]);
 

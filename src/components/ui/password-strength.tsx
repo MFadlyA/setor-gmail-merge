@@ -1,21 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
-
-const CELL = {
-  type: "spring",
-  stiffness: 520,
-  damping: 34,
-  mass: 0.45,
-} as const;
-const CROSSFADE = {
-  type: "spring",
-  stiffness: 260,
-  damping: 34,
-  mass: 0.8,
-} as const;
-const INSTANT = { duration: 0 } as const;
 
 const COMMON =
   /^(?:password|passw0rd|qwerty|letmein|welcome|admin|iloveyou|monkey|dragon|abc123|111111|123123|123456)/i;
@@ -168,7 +153,6 @@ export function PasswordStrength({
     guessable,
     announcement,
   } = usePasswordStrength(value, { rules, labels, announceDelay });
-  const reduced = useReducedMotion();
   const tone = toneFor(score, max);
 
   return (
@@ -188,13 +172,12 @@ export function PasswordStrength({
             key={i}
             className="relative h-1.5 overflow-hidden rounded-[2px] bg-stone-200 dark:bg-white/12"
           >
-            <motion.span
-              className={`absolute inset-0 origin-left rounded-[2px] transition-colors duration-200 ${tone.bar}`}
-              initial={false}
-              animate={{ scaleX: i < score ? 1 : 0 }}
-              transition={
-                reduced ? INSTANT : { ...CELL, delay: i < score ? i * 0.03 : 0 }
-              }
+            <span
+              className={`absolute inset-0 origin-left rounded-[2px] transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none ${tone.bar}`}
+              style={{
+                transform: `scaleX(${i < score ? 1 : 0})`,
+                transitionDelay: i < score ? `${i * 30}ms` : "0ms",
+              }}
             />
           </div>
         ))}
@@ -203,30 +186,26 @@ export function PasswordStrength({
       <div className="mt-2 flex h-5 items-center justify-between gap-3">
         <span className="inline-grid text-[12.5px] font-medium leading-5">
           {labels.map((text, i) => (
-            <motion.span
+            <span
               key={text}
               aria-hidden
-              className={`col-start-1 row-start-1 whitespace-nowrap transition-colors duration-200 ${tone.text}`}
-              initial={false}
-              animate={{
+              className={`col-start-1 row-start-1 whitespace-nowrap transition-[opacity,color] duration-200 motion-reduce:transition-none ${tone.text}`}
+              style={{
                 opacity: i === Math.min(score, labels.length - 1) ? 1 : 0,
               }}
-              transition={reduced ? INSTANT : CROSSFADE}
             >
               {text}
-            </motion.span>
+            </span>
           ))}
         </span>
 
-        <motion.span
+        <span
           aria-hidden
-          className="whitespace-nowrap text-[11.5px] leading-5 text-amber-600 dark:text-amber-400"
-          initial={false}
-          animate={{ opacity: guessable ? 1 : 0 }}
-          transition={reduced ? INSTANT : CROSSFADE}
+          className="whitespace-nowrap text-[11.5px] leading-5 text-amber-600 dark:text-amber-400 transition-opacity duration-200 motion-reduce:transition-none"
+          style={{ opacity: guessable ? 1 : 0 }}
         >
           Commonly guessed
-        </motion.span>
+        </span>
       </div>
 
       {showRules && (
@@ -234,23 +213,19 @@ export function PasswordStrength({
           {evaluated.map((rule) => (
             <li key={rule.id} className="flex items-center gap-2">
               <span className="relative grid size-[14px] shrink-0 place-items-center rounded-[4px] border border-stone-200 text-white dark:border-white/[0.16] dark:text-stone-900">
-                <motion.span
-                  className="absolute inset-0 rounded-[3px] bg-emerald-500"
-                  initial={false}
-                  animate={{ opacity: rule.met ? 1 : 0 }}
-                  transition={reduced ? INSTANT : CROSSFADE}
+                <span
+                  className="absolute inset-0 rounded-[3px] bg-emerald-500 transition-opacity duration-200 motion-reduce:transition-none"
+                  style={{ opacity: rule.met ? 1 : 0 }}
                 />
-                <motion.svg
+                <svg
                   viewBox="0 0 12 12"
                   fill="none"
                   aria-hidden
-                  className="relative size-[9px]"
-                  initial={false}
-                  animate={{
+                  className="relative size-[9px] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
+                  style={{
                     opacity: rule.met ? 1 : 0,
-                    scale: rule.met ? 1 : 0.6,
+                    transform: `scale(${rule.met ? 1 : 0.6})`,
                   }}
-                  transition={reduced ? INSTANT : CELL}
                 >
                   <path
                     d="M2 6.2 4.7 8.9 10 3.3"
@@ -259,7 +234,7 @@ export function PasswordStrength({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                </motion.svg>
+                </svg>
               </span>
               <span
                 className={`text-[12.5px] leading-5 transition-colors duration-200 ${
