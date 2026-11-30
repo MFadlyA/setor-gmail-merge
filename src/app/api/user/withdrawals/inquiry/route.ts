@@ -1,19 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { checkRateLimit as checkIpRateLimit } from "@/lib/security/rate-limiter";
+import {
+  checkRateLimit as checkIpRateLimit,
+  checkRateLimitByKey,
+} from "@/lib/security/rate-limiter";
 import { validateCsrf } from "@/lib/security/csrf";
 import {
   validateEWalletNumber,
   sanitizeErrorMessage,
   MAX_INSTANT_WITHDRAWAL,
 } from "@/lib/security";
-import { getDanaConfig, isDanaConfigured } from "@/lib/dana/client";
+import { isDanaConfigured } from "@/lib/dana/client";
 import {
   AUTO_DISBURSE_MAX_AMOUNT,
   inquireDanaAccount,
 } from "@/lib/dana/disbursement";
 
 export const dynamic = "force-dynamic";
+
+function maskCustomerName(rawName?: string | null): string {
+  const clean = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (!clean) return "Pengguna DANA";
+  return clean
+    .split(" ")
+    .map((word) => {
+      if (word.length <= 1) return "*";
+      if (word.length === 2) return `${word[0]}*`;
+      if (word.length <= 4) return `${word.slice(0, 2)}${"*".repeat(word.length - 2)}`;
+      return `${word.slice(0, 2)}${"*".repeat(word.length - 2)}`;
+    })
+    .join(" ");
+}
 
 function extractBearerOrCookieToken(req: NextRequest): string | null {
   const authHeader = req.headers.get("authorization");
@@ -70,6 +87,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const user = authData.user;
+    if (user.banned_until && new Date(user.banned_until).getTime() > Date.now()) {
+      return NextResponse.json(
+        { success: false, error: "Akun Anda sedang diblokir dari melakukan penarikan." },
+        { status: 403 }
+      );
+    }
+
+    const userRate = checkRateLimitByKey(`user_dana_inquiry:${user.id}`, {
+      maxRequests: 8,
+      windowMs: 60_000,
+    });
+    if (!userRate.success) {
+      return NextResponse.json(
+        { success: false, error: "Terlalu banyak pengecekan nomor DANA untuk akun ini. Tunggu sebentar." },
+        { status: 429, headers: { "Retry-After": String(userRate.retryAfterSeconds) } }
+      );
+    }
+
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(
@@ -94,22 +130,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Load CMS tax for DANA
+    // Load CMS config & user wallet in parallel
     let danaTax = 0;
-    const { data: cfgRow } = await supabaseAdmin
-      .from("app_settings")
-      .select("value")
-      .eq("key", "site_config")
-      .maybeSingle();
+    let authoritativeMinWithdrawal = 5000;
+    let hasCmsMinWithdrawal = false;
+
+    const [{ data: cfgRow }, { data: walletRow, error: walletErr }] = await Promise.all([
+      supabaseAdmin
+        .from("app_settings")
+        .select("value")
+        .eq("key", "site_config")
+        .maybeSingle(),
+      supabaseAdmin
+        .from("wallets")
+        .select("balance, minimum_withdrawal")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
 
     if (cfgRow?.value) {
       try {
         const parsed = typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value;
+        if (parsed?.is_maintenance_mode) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: parsed.maintenance_message || "Platform sedang dalam pemeliharaan sistem.",
+            },
+            { status: 503 }
+          );
+        }
         if (parsed?.is_withdrawal_active === false || parsed?.is_dana_active === false) {
           return NextResponse.json(
             { success: false, error: "Layanan penarikan DANA sedang dinonaktifkan sementara." },
             { status: 403 }
           );
+        }
+        if (
+          Number.isFinite(Number(parsed?.min_withdrawal)) &&
+          Number(parsed.min_withdrawal) >= 1000
+        ) {
+          authoritativeMinWithdrawal = Math.floor(Number(parsed.min_withdrawal));
+          hasCmsMinWithdrawal = true;
         }
         danaTax =
           parsed?.tax_dana_active === false
@@ -118,6 +180,41 @@ export async function POST(req: NextRequest) {
       } catch {
         // use defaults
       }
+    }
+
+    if (walletErr || !walletRow) {
+      return NextResponse.json(
+        { success: false, error: "Data dompet tidak ditemukan." },
+        { status: 404 }
+      );
+    }
+
+    const effectiveMin = hasCmsMinWithdrawal
+      ? authoritativeMinWithdrawal
+      : Math.max(1000, Number(walletRow.minimum_withdrawal) || authoritativeMinWithdrawal);
+    const currentBalance = Number(walletRow.balance) || 0;
+
+    if (currentBalance < effectiveMin) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Saldo Anda belum mencapai batas minimal penarikan (Rp${effectiveMin.toLocaleString("id-ID")}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (rawAmount < effectiveMin || rawAmount > currentBalance) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            rawAmount < effectiveMin
+              ? `Minimal penarikan saldo adalah Rp${effectiveMin.toLocaleString("id-ID")}.`
+              : "Saldo tidak mencukupi untuk nominal penarikan tersebut.",
+        },
+        { status: 400 }
+      );
     }
 
     const netAmount = Math.max(0, rawAmount - danaTax);
@@ -165,20 +262,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cfg = getDanaConfig();
-    return NextResponse.json({
-      success: true,
-      customerName: inquiry.customerName,
-      customerNumber: inquiry.customerNumber,
-      accountNumber: phoneCheck.cleaned,
-      amount: rawAmount,
-      taxFee: danaTax,
-      netAmount,
-      maxAmount: inquiry.maxAmountIdr,
-      autoDisburse: rawAmount <= AUTO_DISBURSE_MAX_AMOUNT,
-      autoDisburseMaxAmount: AUTO_DISBURSE_MAX_AMOUNT,
-      env: cfg.env,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        customerName: maskCustomerName(inquiry.customerName),
+        customerNumber: inquiry.customerNumber,
+        accountNumber: phoneCheck.cleaned,
+        amount: rawAmount,
+        taxFee: danaTax,
+        netAmount,
+        maxAmount: inquiry.maxAmountIdr,
+        autoDisburse: rawAmount <= AUTO_DISBURSE_MAX_AMOUNT,
+        autoDisburseMaxAmount: AUTO_DISBURSE_MAX_AMOUNT,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       { success: false, error: sanitizeErrorMessage(err, "Gagal memeriksa akun DANA.") },
