@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/security/audit-logger";
+import { checkRateLimitByKey } from "@/lib/security/rate-limiter";
 import {
   sanitizeInputText,
   validateEWalletNumber,
@@ -8,6 +9,9 @@ import {
   MAX_WITHDRAWALS_PER_DAY,
   MAX_INSTANT_WITHDRAWAL,
 } from "@/lib/security";
+
+const AUTO_DISBURSE_DAILY_CAP_IDR = 10_000;
+const USER_WITHDRAWAL_COOLDOWN_SECONDS = 15;
 import { isDanaConfigured } from "@/lib/dana/client";
 import {
   AUTO_DISBURSE_MAX_AMOUNT,
@@ -128,6 +132,21 @@ export async function executeUserWithdrawal(
       payload: {
         success: false,
         error: "Akun Anda sedang diblokir dari melakukan penarikan.",
+      },
+    };
+  }
+
+  // Per-userId rate limit (shared across Web & Telegram Bot callers)
+  const userRate = checkRateLimitByKey(`user_withdrawal:${userId}`, {
+    maxRequests: 5,
+    windowMs: 60_000,
+  });
+  if (!userRate.success) {
+    return {
+      status: 429,
+      payload: {
+        success: false,
+        error: "Terlalu banyak percobaan penarikan untuk akun ini. Silakan tunggu sebentar.",
       },
     };
   }
@@ -338,7 +357,6 @@ export async function executeUserWithdrawal(
   }
 
   const verifiedCustomerName = sanitizeInputText(inquiry.customerName || "Pengguna DANA", 120);
-  const isAutoDisburseEligible = requestedAmount <= AUTO_DISBURSE_MAX_AMOUNT;
 
   // Cheap pre-check for Bagian 4 anomaly: >Rp100.000 to a brand-new DANA number for this user
   let isFirstTimeHighValueDana = false;
@@ -351,56 +369,181 @@ export async function executeUserWithdrawal(
     isFirstTimeHighValueDana = (priorPhoneCount ?? 0) === 0;
   }
 
-  const currentWithdrawn = Number(currentWallet.total_withdrawn) || 0;
-  const newBalance = currentBalance - requestedAmount;
-  const newTotalWithdrawn = currentWithdrawn + requestedAmount;
-  const nowIso = new Date().toISOString();
+  // Path 1: Single-transaction DB atomic reserve (advisory lock per user & destination DANA,
+  // cooldown, daily count, cumulative auto-disburse cap, CAS debit, and withdrawal insert).
+  let wdId = "";
+  let isAutoDisburseEligible = requestedAmount <= AUTO_DISBURSE_MAX_AMOUNT;
 
-  const { data: updatedWallet, error: updateErr } = await supabaseAdmin
-    .from("wallets")
-    .update({
-      balance: newBalance,
-      total_withdrawn: newTotalWithdrawn,
-      updated_at: nowIso,
-    })
-    .eq("user_id", userId)
-    .eq("balance", currentBalance)
-    .gte("balance", requestedAmount)
-    .select("balance");
+  const { data: reserveRows, error: reserveErr } = await supabaseAdmin.rpc(
+    "reserve_withdrawal_atomic",
+    {
+      p_user_id: userId,
+      p_amount: requestedAmount,
+      p_tax_fee: authoritativeTax,
+      p_net_amount: cleanNet,
+      p_expected_balance: currentBalance,
+      p_method: "DANA",
+      p_account_number: phoneCheck.cleaned,
+      p_account_name: verifiedCustomerName,
+      p_start_of_wib_day: startOfWibDayIso,
+      p_max_per_day: authoritativeMaxWithdrawalsPerDay,
+      p_auto_max_single: AUTO_DISBURSE_MAX_AMOUNT,
+      p_auto_daily_cap: AUTO_DISBURSE_DAILY_CAP_IDR,
+      p_cooldown_seconds: USER_WITHDRAWAL_COOLDOWN_SECONDS,
+    }
+  );
 
-  if (updateErr || !updatedWallet || updatedWallet.length === 0) {
-    return {
-      status: 409,
-      payload: {
-        success: false,
-        error: "Penarikan gagal: Terjadi perubahan saldo bersamaan atau saldo tidak mencukupi.",
-      },
+  if (!reserveErr && Array.isArray(reserveRows) && reserveRows.length > 0) {
+    const resRow = reserveRows[0] as {
+      ok?: boolean;
+      withdrawal_id?: string | null;
+      auto_disburse_eligible?: boolean;
+      error_code?: string | null;
     };
-  }
 
-  const initialInsertPayload: Record<string, unknown> = {
-    user_id: userId,
-    amount: requestedAmount,
-    tax_fee: authoritativeTax,
-    net_amount: cleanNet,
-    method: "DANA",
-    account_number: phoneCheck.cleaned,
-    account_name: verifiedCustomerName,
-    status: "processing",
-    dana_response_code: isAutoDisburseEligible ? "INQUIRY_OK" : "WAIT_ADMIN_APPROVAL",
-    dana_response_message: isAutoDisburseEligible
-      ? "Memproses pencairan otomatis DANA"
-      : `Nominal di atas Rp${AUTO_DISBURSE_MAX_AMOUNT.toLocaleString("id-ID")} menunggu persetujuan Admin`,
-  };
+    if (!resRow.ok || !resRow.withdrawal_id) {
+      const code = String(resRow.error_code || "");
+      if (code === "COOLDOWN" || code === "IN_FLIGHT") {
+        return {
+          status: 429,
+          payload: {
+            success: false,
+            error:
+              code === "IN_FLIGHT"
+                ? "Penarikan sebelumnya sedang diproses oleh DANA. Tunggu hingga selesai sebelum mengajukan lagi."
+                : `Mohon tunggu ${USER_WITHDRAWAL_COOLDOWN_SECONDS} detik sebelum mengajukan penarikan berikutnya.`,
+          },
+        };
+      }
+      if (code === "DAILY_LIMIT") {
+        return {
+          status: 429,
+          payload: {
+            success: false,
+            error:
+              "Batas frekuensi penarikan harian untuk akun Anda telah tercapai demi keamanan. Silakan coba kembali besok.",
+          },
+        };
+      }
+      return {
+        status: 409,
+        payload: {
+          success: false,
+          error: "Penarikan gagal: Terjadi perubahan saldo bersamaan atau saldo tidak mencukupi.",
+        },
+      };
+    }
 
-  let { data: withdrawalData, error: withdrawalErr } = await supabaseAdmin
-    .from("withdrawals")
-    .insert(initialInsertPayload)
-    .select("id")
-    .single();
+    wdId = String(resRow.withdrawal_id);
+    isAutoDisburseEligible = Boolean(resRow.auto_disburse_eligible);
+  } else {
+    // Path 2: Fallback when `reserve_withdrawal_atomic` migration has not yet been applied.
+    // Re-check cooldown, daily frequency, and cumulative auto-disburse caps AFTER slow inquiry.
+    const cooldownSinceIso = new Date(
+      Date.now() - USER_WITHDRAWAL_COOLDOWN_SECONDS * 1000
+    ).toISOString();
+    const inflightSinceIso = new Date(Date.now() - 120_000).toISOString();
 
-  if (withdrawalErr && /dana_/i.test(withdrawalErr.message || "")) {
-    const legacyPayload = {
+    const [recentRes, inflightRes, userTodayRes, destTodayRes] = await Promise.all([
+      supabaseAdmin
+        .from("withdrawals")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId)
+        .gte("created_at", cooldownSinceIso)
+        .not("status", "in", '("rejected","failed")'),
+      supabaseAdmin
+        .from("withdrawals")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId)
+        .in("status", ["processing", "pending"])
+        .in("dana_response_code", ["DISBURSING", "ADMIN_DISBURSING"])
+        .gte("updated_at", inflightSinceIso),
+      supabaseAdmin
+        .from("withdrawals")
+        .select("amount")
+        .eq("user_id", userId)
+        .gte("created_at", startOfWibDayIso)
+        .not("status", "in", '("rejected","failed")'),
+      supabaseAdmin
+        .from("withdrawals")
+        .select("amount")
+        .eq("account_number", phoneCheck.cleaned)
+        .gte("created_at", startOfWibDayIso)
+        .not("status", "in", '("rejected","failed")'),
+    ]);
+
+    if ((recentRes.count ?? 0) > 0) {
+      return {
+        status: 429,
+        payload: {
+          success: false,
+          error: `Mohon tunggu ${USER_WITHDRAWAL_COOLDOWN_SECONDS} detik sebelum mengajukan penarikan berikutnya.`,
+        },
+      };
+    }
+
+    if ((inflightRes.count ?? 0) > 0) {
+      return {
+        status: 429,
+        payload: {
+          success: false,
+          error:
+            "Penarikan sebelumnya sedang diproses oleh DANA. Tunggu hingga selesai sebelum mengajukan lagi.",
+        },
+      };
+    }
+
+    const userTodayRows = Array.isArray(userTodayRes.data) ? userTodayRes.data : [];
+    if (userTodayRows.length >= authoritativeMaxWithdrawalsPerDay) {
+      return {
+        status: 429,
+        payload: {
+          success: false,
+          error:
+            "Batas frekuensi penarikan harian untuk akun Anda telah tercapai demi keamanan. Silakan coba kembali besok.",
+        },
+      };
+    }
+
+    const userTodaySum = userTodayRows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+    const destTodaySum = (Array.isArray(destTodayRes.data) ? destTodayRes.data : []).reduce(
+      (acc, r) => acc + (Number(r.amount) || 0),
+      0
+    );
+
+    isAutoDisburseEligible =
+      requestedAmount <= AUTO_DISBURSE_MAX_AMOUNT &&
+      userTodaySum + requestedAmount <= AUTO_DISBURSE_DAILY_CAP_IDR &&
+      destTodaySum + requestedAmount <= AUTO_DISBURSE_DAILY_CAP_IDR;
+
+    const currentWithdrawn = Number(currentWallet.total_withdrawn) || 0;
+    const newBalance = currentBalance - requestedAmount;
+    const newTotalWithdrawn = currentWithdrawn + requestedAmount;
+    const nowIso = new Date().toISOString();
+
+    const { data: updatedWallet, error: updateErr } = await supabaseAdmin
+      .from("wallets")
+      .update({
+        balance: newBalance,
+        total_withdrawn: newTotalWithdrawn,
+        updated_at: nowIso,
+      })
+      .eq("user_id", userId)
+      .eq("balance", currentBalance)
+      .gte("balance", requestedAmount)
+      .select("balance");
+
+    if (updateErr || !updatedWallet || updatedWallet.length === 0) {
+      return {
+        status: 409,
+        payload: {
+          success: false,
+          error: "Penarikan gagal: Terjadi perubahan saldo bersamaan atau saldo tidak mencukupi.",
+        },
+      };
+    }
+
+    const initialInsertPayload: Record<string, unknown> = {
       user_id: userId,
       amount: requestedAmount,
       tax_fee: authoritativeTax,
@@ -409,49 +552,74 @@ export async function executeUserWithdrawal(
       account_number: phoneCheck.cleaned,
       account_name: verifiedCustomerName,
       status: "processing",
+      dana_response_code: isAutoDisburseEligible ? "INQUIRY_OK" : "WAIT_ADMIN_APPROVAL",
+      dana_response_message: isAutoDisburseEligible
+        ? "Memproses pencairan otomatis DANA"
+        : requestedAmount > AUTO_DISBURSE_MAX_AMOUNT
+          ? `Nominal di atas Rp${AUTO_DISBURSE_MAX_AMOUNT.toLocaleString("id-ID")} menunggu persetujuan Admin`
+          : "Akumulasi penarikan otomatis harian mencapai batas; dialihkan ke persetujuan Admin",
     };
-    const retry = await supabaseAdmin
+
+    let { data: withdrawalData, error: withdrawalErr } = await supabaseAdmin
       .from("withdrawals")
-      .insert(legacyPayload)
+      .insert(initialInsertPayload)
       .select("id")
       .single();
-    withdrawalData = retry.data;
-    withdrawalErr = retry.error;
-  }
 
-  if (withdrawalErr || !withdrawalData) {
-    const rollbackRes = await applyWalletDeltaAtomic({
-      userId,
-      balanceDelta: requestedAmount,
-      withdrawnDelta: -requestedAmount,
-    });
-
-    if (!rollbackRes.ok) {
-      console.error("[WITHDRAWAL_ROLLBACK_FAILED]", {
-        userId,
-        requestedAmount,
-        insertError: withdrawalErr?.message || "unknown",
-      });
-      runInBackground(() =>
-        sendAdminMessage(
-          `🚨 <b>CRITICAL: Rollback Saldo Gagal Usai Insert WD Gagal</b>\n` +
-            `• User ID: <code>${escapeHtml(userId)}</code>\n` +
-            `• Nominal terpotong: <b>${formatRupiah(requestedAmount)}</b>\n` +
-            `Perlu verifikasi &amp; pengembalian saldo manual.`
-        )
-      );
+    if (withdrawalErr && /dana_/i.test(withdrawalErr.message || "")) {
+      const legacyPayload = {
+        user_id: userId,
+        amount: requestedAmount,
+        tax_fee: authoritativeTax,
+        net_amount: cleanNet,
+        method: "DANA",
+        account_number: phoneCheck.cleaned,
+        account_name: verifiedCustomerName,
+        status: "processing",
+      };
+      const retry = await supabaseAdmin
+        .from("withdrawals")
+        .insert(legacyPayload)
+        .select("id")
+        .single();
+      withdrawalData = retry.data;
+      withdrawalErr = retry.error;
     }
 
-    return {
-      status: 500,
-      payload: {
-        success: false,
-        error: sanitizeErrorMessage(withdrawalErr, "Gagal mencatat transaksi penarikan."),
-      },
-    };
-  }
+    if (withdrawalErr || !withdrawalData) {
+      const rollbackRes = await applyWalletDeltaAtomic({
+        userId,
+        balanceDelta: requestedAmount,
+        withdrawnDelta: -requestedAmount,
+      });
 
-  const wdId = withdrawalData.id;
+      if (!rollbackRes.ok) {
+        console.error("[WITHDRAWAL_ROLLBACK_FAILED]", {
+          userId,
+          requestedAmount,
+          insertError: withdrawalErr?.message || "unknown",
+        });
+        runInBackground(() =>
+          sendAdminMessage(
+            `🚨 <b>CRITICAL: Rollback Saldo Gagal Usai Insert WD Gagal</b>\n` +
+              `• User ID: <code>${escapeHtml(userId)}</code>\n` +
+              `• Nominal terpotong: <b>${formatRupiah(requestedAmount)}</b>\n` +
+              `Perlu verifikasi &amp; pengembalian saldo manual.`
+          )
+        );
+      }
+
+      return {
+        status: 500,
+        payload: {
+          success: false,
+          error: sanitizeErrorMessage(withdrawalErr, "Gagal mencatat transaksi penarikan."),
+        },
+      };
+    }
+
+    wdId = withdrawalData.id;
+  }
 
   if (isFirstTimeHighValueDana) {
     notifyHighValueNewDanaAnomaly({
