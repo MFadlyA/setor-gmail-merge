@@ -3,7 +3,7 @@ import { WebhookParser } from "dana-node/webhook/v1";
 import { getDanaConfig } from "@/lib/dana/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/lib/security/audit-logger";
-import { getClientIp } from "@/lib/security/rate-limiter";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limiter";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +20,14 @@ const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
  *   `transferToDana` + `transferToDanaInquiryStatus`).
  */
 export async function POST(req: NextRequest) {
+  const ipRate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 }, "dana_finish_notify_ip");
+  if (!ipRate.success) {
+    return NextResponse.json(
+      { responseCode: "4295600", responseMessage: "Too Many Requests" },
+      { status: 429, headers: { "Retry-After": String(ipRate.retryAfterSeconds) } }
+    );
+  }
+
   const clientIp = getClientIp(req);
   const contentLengthHeader = Number(req.headers.get("content-length") || "0");
   if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_WEBHOOK_BODY_BYTES) {
@@ -100,7 +108,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       { responseCode: "4015601", responseMessage: "Invalid Signature" },
-      { status: 400 }
+      { status: 401 }
     );
   }
 

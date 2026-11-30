@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { DisbursementApi } from "dana-node/disbursement/v1";
 import { MerchantManagementApi } from "dana-node/merchant_management/v1";
 import { DanaSignatureUtil, type InitOverrideFunction } from "dana-node/runtime";
@@ -171,7 +172,14 @@ export function getDanaClients(): {
     );
   }
 
-  const fingerprint = `${config.env}|${config.partnerId}|${config.origin}|${config.debugMode}|${config.privateKey.slice(-16)}|${config.clientSecret.slice(-8)}`;
+  const keyDigest = crypto
+    .createHash("sha256")
+    .update(config.privateKey)
+    .update("|")
+    .update(config.clientSecret)
+    .digest("hex")
+    .slice(0, 24);
+  const fingerprint = `${config.env}|${config.partnerId}|${config.origin}|${config.debugMode}|${keyDigest}`;
 
   if (!cachedClients || cachedClients.fingerprint !== fingerprint) {
     const opts = {

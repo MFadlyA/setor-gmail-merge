@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { ResponseError, FetchError } from "dana-node/runtime";
 import {
   getDanaClients,
@@ -81,7 +82,7 @@ export function generatePartnerReferenceNo(
     .replace(/[^a-zA-Z0-9]/g, "")
     .slice(0, 24);
   const ts = Date.now().toString(36).toUpperCase();
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
   return cleanSeed
     ? `${prefix}-${cleanSeed}-${ts}`.slice(0, 64)
     : `${prefix}-${ts}-${rand}`.slice(0, 64);
