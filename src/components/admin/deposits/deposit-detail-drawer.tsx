@@ -28,22 +28,29 @@ import {
 } from "@/components/admin/ui/masked-secret-cell";
 import { adminFetch } from "@/lib/api-client";
 import {
-  isPendingDepositStatus,
-  isIssueDepositStatus,
   isAcceptedDepositStatus,
   isRejectedDepositStatus,
+  isDepositPendingQueue,
+  isDepositProblematic,
+  getCheckStatusMeta,
 } from "@/lib/mock-data";
 import { getDepositReasonMeta } from "@/lib/deposit-reason";
 
 export interface NormalizedAdminDeposit {
   id: string;
   gmail: string;
-  password?: string | null;
   has_password?: boolean;
-  totp_secret?: string | null;
   has_totp_secret?: boolean;
+  has_totp?: boolean;
   contact_info?: string | null;
   status: string;
+  check_status?: string | null;
+  last_check?: {
+    result?: string | null;
+    detail?: string | null;
+    source?: string | null;
+    checked_at?: string | null;
+  } | null;
   category_id?: string | null;
   categoryLabel?: string | null;
   category_label?: string | null;
@@ -165,12 +172,8 @@ export function DepositDetailDrawer({
     setShowPassword(false);
     setShowSecret(false);
     setShowOtp(false);
-    setRevealedPassword(
-      deposit.password && deposit.password !== "-" ? deposit.password : null
-    );
-    setRevealedSecret(
-      deposit.totp_secret && deposit.totp_secret !== "-" ? deposit.totp_secret : null
-    );
+    setRevealedPassword(null);
+    setRevealedSecret(null);
     setLoadingField(null);
     setShowContact(true);
     setAdminNote(deposit.note && deposit.note !== "-" ? deposit.note : "");
@@ -189,11 +192,13 @@ export function DepositDetailDrawer({
 
   if (!isOpen || !deposit) return null;
 
-  const reasonMeta = getDepositReasonMeta(deposit.status);
-  const isPending = isPendingDepositStatus(deposit.status);
-  const isIssue = isIssueDepositStatus(deposit.status);
+  const reasonMeta = getDepositReasonMeta(deposit.status, deposit.check_status);
+  const checkMeta = getCheckStatusMeta(deposit.check_status);
+  const isPending = isDepositPendingQueue(deposit.status, deposit.check_status);
+  const isIssue = isDepositProblematic(deposit.status, deposit.check_status);
   const isAccepted = isAcceptedDepositStatus(deposit.status);
   const isRejected = isRejectedDepositStatus(deposit.status);
+  const lastCheckedAt = deposit.last_check?.checked_at || deposit.checked_at || null;
 
   const memberName = deposit.userName || deposit.user_name || "Pengguna";
   const memberEmail = deposit.userEmail || deposit.user_email || "-";
@@ -202,13 +207,9 @@ export function DepositDetailDrawer({
     deposit.categoryLabel ||
     deposit.category_label ||
     (deposit.category_id === "bebas" ? "Gmail Bebas" : "Gmail Fresh");
-  const hasPassword = Boolean(
-    deposit.has_password || (deposit.password && deposit.password !== "-") || revealedPassword
-  );
+  const hasPassword = Boolean(deposit.has_password || revealedPassword);
   const hasTotpSecret = Boolean(
-    deposit.has_totp_secret ||
-      (deposit.totp_secret && deposit.totp_secret !== "-") ||
-      revealedSecret
+    deposit.has_totp_secret || deposit.has_totp || revealedSecret
   );
   const password = revealedPassword;
   const totpSecret = revealedSecret;
@@ -263,6 +264,13 @@ export function DepositDetailDrawer({
                 <span className={`h-1.5 w-1.5 rounded-full ${reasonMeta.dotClass}`} />
                 {reasonMeta.label}
               </span>
+              {deposit.check_status && deposit.check_status !== "pending" && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${checkMeta.badgeClass}`}
+                >
+                  Bot: {checkMeta.label}
+                </span>
+              )}
               <span className="rounded-md border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
                 {catLabel} •{" "}
                 <span className="font-mono text-emerald-400">
@@ -548,8 +556,8 @@ export function DepositDetailDrawer({
                   </span>
                 </div>
                 <p className="text-zinc-500">
-                  {deposit.checked_at
-                    ? `Terakhir diperiksa pada ${formatDateId(deposit.checked_at)}. Belum ada baris log tambahan di deposit_checks.`
+                  {lastCheckedAt
+                    ? `Terakhir diperiksa pada ${formatDateId(lastCheckedAt)}. Belum ada baris log tambahan di deposit_checks.`
                     : "Belum ada rekaman pengecekan otomatis di tabel deposit_checks untuk akun ini."}
                 </p>
               </div>
@@ -645,7 +653,7 @@ export function DepositDetailDrawer({
                     Status: <b className="text-zinc-200">{reasonMeta.label}</b>
                   </span>
                   <span className="text-[10px] text-zinc-500">
-                    {formatDateId(deposit.checked_at || deposit.created_at)}
+                    {formatDateId(lastCheckedAt || deposit.created_at)}
                   </span>
                 </div>
                 {deposit.note && deposit.note !== "-" && (

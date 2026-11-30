@@ -70,9 +70,15 @@ export const statusConfig = {
 export type DepositStatus = keyof typeof statusConfig;
 
 export const ACCEPTED_DEPOSIT_STATUSES = ["diterima", "accepted", "sukses", "approved"] as const;
-export const PENDING_DEPOSIT_STATUSES = ["pending", "dicek", "proses", "menunggu"] as const;
+export const PENDING_DEPOSIT_STATUSES = ["pending", "checking", "dicek", "proses", "menunggu"] as const;
 export const REJECTED_DEPOSIT_STATUSES = ["ditolak", "rejected", "batal"] as const;
 export const ISSUE_DEPOSIT_STATUSES = [
+  "need_2fa",
+  "need_phone_verify",
+  "captcha_checkpoint",
+  "unknown",
+] as const;
+export const ISSUE_CHECK_STATUSES = [
   "need_2fa",
   "need_phone_verify",
   "captcha_checkpoint",
@@ -109,12 +115,119 @@ export function isIssueDepositStatus(status?: string | null): boolean {
   );
 }
 
-export function getDepositStatusAdminMeta(status?: string | null): {
+export function isIssueCheckStatus(checkStatus?: string | null): boolean {
+  const cs = (checkStatus || "").toLowerCase().trim();
+  return (ISSUE_CHECK_STATUSES as readonly string[]).includes(cs);
+}
+
+export function isDepositProblematic(
+  status?: string | null,
+  checkStatus?: string | null
+): boolean {
+  return (
+    isIssueDepositStatus(status) ||
+    (isPendingDepositStatus(status) && isIssueCheckStatus(checkStatus))
+  );
+}
+
+export function isDepositPendingQueue(
+  status?: string | null,
+  checkStatus?: string | null
+): boolean {
+  return isPendingDepositStatus(status) && !isIssueCheckStatus(checkStatus);
+}
+
+export function isDepositLivePending(
+  status?: string | null,
+  checkStatus?: string | null
+): boolean {
+  return (
+    isPendingDepositStatus(status) &&
+    (checkStatus || "").toLowerCase().trim() === "live"
+  );
+}
+
+export function getCheckStatusMeta(checkStatus?: string | null): {
+  key: string;
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+  isIssue: boolean;
+} {
+  const cs = (checkStatus || "").toLowerCase().trim();
+  if (cs === "live") {
+    return {
+      key: "live",
+      label: "Live",
+      badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+      dotClass: "bg-emerald-400",
+      isIssue: false,
+    };
+  }
+  if (cs === "dead") {
+    return {
+      key: "dead",
+      label: "Mati / Nonaktif",
+      badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+      dotClass: "bg-rose-400",
+      isIssue: false,
+    };
+  }
+  if (cs === "need_2fa") {
+    return {
+      key: "need_2fa",
+      label: "Butuh 2FA",
+      badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+      dotClass: "bg-amber-400",
+      isIssue: true,
+    };
+  }
+  if (cs === "need_phone_verify") {
+    return {
+      key: "need_phone_verify",
+      label: "Butuh Verifikasi HP",
+      badgeClass: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+      dotClass: "bg-orange-400",
+      isIssue: true,
+    };
+  }
+  if (cs === "captcha_checkpoint") {
+    return {
+      key: "captcha_checkpoint",
+      label: "Terkena Captcha",
+      badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+      dotClass: "bg-amber-400",
+      isIssue: true,
+    };
+  }
+  if (cs === "unknown") {
+    return {
+      key: "unknown",
+      label: "Tidak Diketahui",
+      badgeClass: "bg-zinc-500/15 text-zinc-300 border-zinc-500/30",
+      dotClass: "bg-zinc-400",
+      isIssue: true,
+    };
+  }
+  return {
+    key: "pending",
+    label: "Belum Dicek",
+    badgeClass: "bg-sky-500/10 text-sky-400 border-sky-500/20",
+    dotClass: "bg-sky-400",
+    isIssue: false,
+  };
+}
+
+export function getDepositStatusAdminMeta(
+  status?: string | null,
+  checkStatus?: string | null
+): {
   label: string;
   badgeClass: string;
   dotClass: string;
 } {
   const s = (status || "").toLowerCase().trim();
+  const cs = (checkStatus || "").toLowerCase().trim();
   if (isAcceptedDepositStatus(s)) {
     return {
       label: "Diterima",
@@ -123,6 +236,21 @@ export function getDepositStatusAdminMeta(status?: string | null): {
     };
   }
   if (isPendingDepositStatus(s)) {
+    if (isIssueCheckStatus(cs)) {
+      const checkMeta = getCheckStatusMeta(cs);
+      return {
+        label: checkMeta.label,
+        badgeClass: checkMeta.badgeClass,
+        dotClass: checkMeta.dotClass,
+      };
+    }
+    if (s === "checking") {
+      return {
+        label: "Sedang Dicek",
+        badgeClass: "bg-sky-500/10 text-sky-400 border-sky-500/20",
+        dotClass: "bg-sky-400 animate-pulse",
+      };
+    }
     return {
       label: "Menunggu Cek",
       badgeClass: "bg-sky-500/10 text-sky-400 border-sky-500/20",
@@ -135,6 +263,12 @@ export function getDepositStatusAdminMeta(status?: string | null): {
       badgeClass: "bg-rose-500/10 text-rose-400 border-rose-500/20",
       dotClass: "bg-rose-400",
     };
+  }
+  if (s === "live") {
+    return getCheckStatusMeta("live");
+  }
+  if (s === "dead") {
+    return getCheckStatusMeta("dead");
   }
   if (s === "wrong_password" || s === "invalid_password" || s === "bad_password" || s === "password_salah" || s === "auth_failed") {
     return {
@@ -189,6 +323,8 @@ export type DepositRecord = {
   id: string;
   gmail: string;
   status: Exclude<DepositStatus, "semua"> | (string & {});
+  checkStatus?: string | null;
+  lastCheckDetail?: string | null;
   amount: number;
   category: SetorCategory["id"];
   createdAt: string;

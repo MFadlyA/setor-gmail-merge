@@ -32,11 +32,18 @@ export async function POST(
       );
     }
 
-    const { data: deposit, error: fetchErr } = await supabaseAdmin
-      .from("deposits")
-      .select("id, gmail, category_id, password, totp_secret, note")
-      .eq("id", id)
-      .maybeSingle();
+    const [{ data: deposit, error: fetchErr }, { data: cred }] = await Promise.all([
+      supabaseAdmin
+        .from("deposits")
+        .select("id, gmail, category_id")
+        .eq("id", id)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("deposit_credentials")
+        .select("password, totp_secret")
+        .eq("deposit_id", id)
+        .maybeSingle(),
+    ]);
 
     if (fetchErr || !deposit) {
       return NextResponse.json(
@@ -45,18 +52,13 @@ export async function POST(
       );
     }
 
-    const rawNote = typeof deposit.note === "string" ? deposit.note.trim() : "";
     let value: string | null = null;
 
     if (field === "password") {
-      const direct = typeof deposit.password === "string" ? deposit.password.trim() : "";
-      const noteMatch = rawNote.match(/Password:\s*([^|]+)/i);
-      const fromNote = noteMatch ? noteMatch[1].trim() : "";
+      const direct = typeof cred?.password === "string" ? cred.password.trim() : "";
 
       if (direct && direct !== "-") {
         value = direct;
-      } else if (fromNote && fromNote !== "-") {
-        value = fromNote;
       } else if ((deposit.category_id || "good") === "good") {
         const { data: cfgRow } = await supabaseAdmin
           .from("app_settings")
@@ -75,13 +77,9 @@ export async function POST(
       }
     } else {
       const direct =
-        typeof deposit.totp_secret === "string" ? deposit.totp_secret.trim() : "";
-      const noteMatch = rawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
-      const fromNote = noteMatch ? noteMatch[1].trim() : "";
+        typeof cred?.totp_secret === "string" ? cred.totp_secret.trim() : "";
       if (direct && direct !== "-") {
         value = direct;
-      } else if (fromNote && fromNote !== "-") {
-        value = fromNote;
       }
     }
 

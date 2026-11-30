@@ -7,9 +7,10 @@ import { logUserActivity } from "@/lib/security/activity-logger";
 import { notifyUserDepositResult } from "@/lib/telegram-bot/user-notify";
 import {
   isAcceptedDepositStatus,
-  isPendingDepositStatus,
   isRejectedDepositStatus,
-  isIssueDepositStatus,
+  isDepositProblematic,
+  isDepositPendingQueue,
+  isDepositLivePending,
 } from "@/lib/mock-data";
 import { matchesDepositReasonFilter } from "@/lib/deposit-reason";
 
@@ -24,12 +25,14 @@ export async function GET(req: NextRequest) {
     const filterCategory = searchParams.get("category") || "all";
     const search = searchParams.get("search")?.toLowerCase().trim() || "";
 
-    // Parallel fetch all profiles, categories, site_config, and deposits
+    // Parallel fetch all profiles, categories, site_config, deposits, credentials presence, and checks
     const [
       { data: profiles },
       { data: categories },
       { data: cfgRow },
       { data: depositsData, error: depError },
+      { data: credRows },
+      { data: checkRows },
     ] = await Promise.all([
       fetchAllRows((from, to) =>
         supabaseAdmin
@@ -38,13 +41,30 @@ export async function GET(req: NextRequest) {
           .order("id", { ascending: true })
           .range(from, to)
       ),
-      supabaseAdmin.from("setor_categories").select("*"),
+      supabaseAdmin.from("deposit_categories").select("*"),
       supabaseAdmin.from("app_settings").select("value").eq("key", "site_config").maybeSingle(),
       fetchAllRows((from, to) =>
         supabaseAdmin
           .from("deposits")
-          .select("*")
+          .select(
+            "id, user_id, gmail, normalized_gmail, category_id, status, check_status, amount, contact_info, note, created_at, updated_at"
+          )
           .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        supabaseAdmin
+          .from("deposit_credentials")
+          .select("deposit_id, password, totp_secret")
+          .order("deposit_id", { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        supabaseAdmin
+          .from("deposit_checks")
+          .select("deposit_id, result, detail, source, checked_at")
+          .order("checked_at", { ascending: false })
           .order("id", { ascending: true })
           .range(from, to)
       ),
@@ -52,13 +72,11 @@ export async function GET(req: NextRequest) {
 
     if (depError) throw depError;
 
-    let cmsDefaultPassword = "winter1212";
     let cmsFreshPrice = 1500;
     let cmsBebasPrice = 1000;
     if (cfgRow?.value) {
       try {
         const parsedCfg = typeof cfgRow.value === "string" ? JSON.parse(cfgRow.value) : cfgRow.value;
-        if (parsedCfg?.default_password) cmsDefaultPassword = String(parsedCfg.default_password);
         if (Number(parsedCfg?.price_per_gmail) > 0) cmsFreshPrice = Number(parsedCfg.price_per_gmail);
         if (Number(parsedCfg?.price_bebas) > 0) cmsBebasPrice = Number(parsedCfg.price_bebas);
       } catch {}
@@ -78,6 +96,32 @@ export async function GET(req: NextRequest) {
       categoryMap[c.id] = c;
     });
 
+    const credPresenceMap = new Map<string, { hasPassword: boolean; hasTotp: boolean }>();
+    (credRows || []).forEach((c: any) => {
+      if (!c?.deposit_id) return;
+      credPresenceMap.set(String(c.deposit_id), {
+        hasPassword: Boolean(typeof c.password === "string" && c.password.trim() && c.password.trim() !== "-"),
+        hasTotp: Boolean(typeof c.totp_secret === "string" && c.totp_secret.trim() && c.totp_secret.trim() !== "-"),
+      });
+    });
+
+    const lastCheckMap = new Map<
+      string,
+      { result: string | null; detail: string | null; source: string | null; checked_at: string | null }
+    >();
+    (checkRows || []).forEach((chk: any) => {
+      if (!chk?.deposit_id) return;
+      const key = String(chk.deposit_id);
+      if (!lastCheckMap.has(key)) {
+        lastCheckMap.set(key, {
+          result: chk.result ?? null,
+          detail: chk.detail ?? null,
+          source: chk.source ?? null,
+          checked_at: chk.checked_at ?? null,
+        });
+      }
+    });
+
     let items = (depositsData || []).map((d) => {
       const user = userMap[d.user_id] || {
         name: "Pengguna",
@@ -90,20 +134,7 @@ export async function GET(req: NextRequest) {
       };
 
       const rawNote = typeof d.note === "string" ? d.note.trim() : "";
-      const passwordMatch = rawNote.match(/Password:\s*([^|]+)/i);
-      const secretMatch = rawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
       const contactMatch = rawNote.match(/Kontak:\s*([^|]+)/i);
-
-      const resolvedPassword =
-        (typeof d.password === "string" && d.password.trim()) ||
-        (passwordMatch ? passwordMatch[1].trim() : "") ||
-        (d.category_id === "good" ? cmsDefaultPassword : "-");
-
-      const resolvedTotpSecret =
-        (typeof d.totp_secret === "string" && d.totp_secret.trim()) ||
-        (secretMatch ? secretMatch[1].trim() : "") ||
-        "-";
-
       const resolvedContact =
         (typeof d.contact_info === "string" && d.contact_info.trim()) ||
         (contactMatch ? contactMatch[1].trim() : "") ||
@@ -117,24 +148,31 @@ export async function GET(req: NextRequest) {
           .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
           .trim() || "-";
 
+      const credPresence = credPresenceMap.get(String(d.id));
+      const lastCheck = lastCheckMap.get(String(d.id)) || null;
+      const hasPassword = Boolean(credPresence?.hasPassword || (d.category_id || "good") === "good");
+      const hasTotp = Boolean(credPresence?.hasTotp);
+
       return {
         id: d.id,
         user_id: d.user_id,
         user_name: user.name,
         user_email: user.email,
         user_dana: user.dana,
-        batch_id: d.batch_id,
         gmail: d.gmail || "-",
         normalized_gmail: d.normalized_gmail || d.gmail || "-",
-        has_password: Boolean(resolvedPassword && resolvedPassword !== "-"),
-        has_totp_secret: Boolean(resolvedTotpSecret && resolvedTotpSecret !== "-"),
+        has_password: hasPassword,
+        has_totp_secret: hasTotp,
+        has_totp: hasTotp,
         contact_info: resolvedContact,
         category_id: d.category_id || "good",
         category_label: cat.label,
         status: d.status || "pending",
+        check_status: d.check_status || "pending",
+        last_check: lastCheck,
         amount: Number(d.amount) || Number(cat.price) || cmsFreshPrice,
         note: displayNote,
-        checked_at: d.checked_at,
+        checked_at: lastCheck?.checked_at || null,
         created_at: d.created_at,
       };
     });
@@ -145,8 +183,9 @@ export async function GET(req: NextRequest) {
     const stats = {
       total: allDeposits.length,
       accepted: allDeposits.filter((d) => isAcceptedDepositStatus(d.status)).length,
-      pending: allDeposits.filter((d) => isPendingDepositStatus(d.status)).length,
-      problematic: allDeposits.filter((d) => isIssueDepositStatus(d.status)).length,
+      pending: allDeposits.filter((d) => isDepositPendingQueue(d.status, d.check_status)).length,
+      livePending: allDeposits.filter((d) => isDepositLivePending(d.status, d.check_status)).length,
+      problematic: allDeposits.filter((d) => isDepositProblematic(d.status, d.check_status)).length,
       rejected: allDeposits.filter((d) => isRejectedDepositStatus(d.status)).length,
       totalAmount: allDeposits
         .filter((d) => isAcceptedDepositStatus(d.status))
@@ -160,6 +199,9 @@ export async function GET(req: NextRequest) {
 
     if (filterStatus !== "all") {
       items = items.filter((it) => {
+        if (filterStatus === "live_pending") {
+          return isDepositLivePending(it.status, it.check_status);
+        }
         if (filterStatus === "accepted" || filterStatus === "diterima") {
           return isAcceptedDepositStatus(it.status);
         }
@@ -167,17 +209,17 @@ export async function GET(req: NextRequest) {
           return isRejectedDepositStatus(it.status);
         }
         if (filterStatus === "pending" || filterStatus === "dicek") {
-          return isPendingDepositStatus(it.status);
+          return isDepositPendingQueue(it.status, it.check_status);
         }
         if (filterStatus === "problematic" || filterStatus === "bermasalah") {
-          return isIssueDepositStatus(it.status);
+          return isDepositProblematic(it.status, it.check_status);
         }
         return String(it.status || "").toLowerCase().trim() === filterStatus.toLowerCase().trim();
       });
     }
 
     if (filterReason !== "all") {
-      items = items.filter((it) => matchesDepositReasonFilter(it.status, filterReason));
+      items = items.filter((it) => matchesDepositReasonFilter(it.status, filterReason, it.check_status));
     }
 
     if (search) {
@@ -220,7 +262,7 @@ async function updateSingleDepositStatus(params: {
 
   const { data: deposit, error: fetchErr } = await supabaseAdmin
     .from("deposits")
-    .select("*")
+    .select("id, user_id, gmail, status, check_status, amount, note")
     .eq("id", id)
     .maybeSingle();
 
@@ -233,7 +275,7 @@ async function updateSingleDepositStatus(params: {
   const wasAlreadyAccepted = prevLower === "accepted" || prevLower === "diterima";
   const nowStr = new Date().toISOString();
 
-  if (wasAlreadyAccepted && canonicalStatus !== "diterima") {
+  if (wasAlreadyAccepted && canonicalStatus !== "accepted") {
     return {
       ok: false,
       status: 400,
@@ -241,32 +283,21 @@ async function updateSingleDepositStatus(params: {
     };
   }
 
-  if (prevStatus === canonicalStatus && adminNote === undefined) {
+  if (
+    prevStatus === canonicalStatus &&
+    adminNote === undefined &&
+    !(canonicalStatus === "pending" && deposit.check_status && deposit.check_status !== "pending")
+  ) {
     return { ok: true, status: 200 };
   }
 
   const updatePayload: any = {
     status: canonicalStatus,
-    checked_at: canonicalStatus === "pending" ? null : nowStr,
     updated_at: nowStr,
+    ...(canonicalStatus === "pending" ? { check_status: "pending" } : {}),
   };
   if (adminNote !== undefined) {
-    const prevRawNote = typeof deposit.note === "string" ? deposit.note : "";
-    const preservedParts: string[] = [];
-    if (adminNote.trim()) preservedParts.push(adminNote.trim());
-    if (!deposit.password) {
-      const pm = prevRawNote.match(/Password:\s*([^|]+)/i);
-      if (pm?.[1]?.trim()) preservedParts.push(`Password: ${pm[1].trim()}`);
-    }
-    if (!deposit.totp_secret) {
-      const sm = prevRawNote.match(/2FA:\s*([A-Za-z2-7\s-]+)/i);
-      if (sm?.[1]?.trim()) preservedParts.push(`2FA: ${sm[1].trim()}`);
-    }
-    if (!deposit.contact_info) {
-      const cm = prevRawNote.match(/Kontak:\s*([^|]+)/i);
-      if (cm?.[1]?.trim()) preservedParts.push(`Kontak: ${cm[1].trim()}`);
-    }
-    updatePayload.note = preservedParts.join(" | ");
+    updatePayload.note = adminNote.trim();
   }
 
   const { data: updatedRows, error: updErr } = await supabaseAdmin
@@ -285,7 +316,7 @@ async function updateSingleDepositStatus(params: {
     };
   }
 
-  if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
+  if (canonicalStatus === "accepted" && !wasAlreadyAccepted) {
     const rewardAmount = Number(deposit.amount) || 1500;
 
     const { data: wallet } = await supabaseAdmin
@@ -349,7 +380,7 @@ async function updateSingleDepositStatus(params: {
     },
   });
 
-  if (canonicalStatus === "diterima" && !wasAlreadyAccepted) {
+  if (canonicalStatus === "accepted" && !wasAlreadyAccepted) {
     notifyUserDepositResult({
       userId: String(deposit.user_id),
       gmail: String(deposit.gmail || ""),
@@ -357,7 +388,7 @@ async function updateSingleDepositStatus(params: {
       amount: Number(deposit.amount) || 1500,
     });
   } else if (
-    canonicalStatus === "ditolak" &&
+    canonicalStatus === "rejected" &&
     prevLower !== "ditolak" &&
     prevLower !== "rejected"
   ) {
@@ -393,12 +424,13 @@ export async function PATCH(req: NextRequest) {
     const adminNote = body.adminNote !== undefined ? sanitizeString(body.adminNote, 500) : undefined;
 
     const STATUS_MAP: Record<string, string> = {
-      accepted: "diterima",
-      diterima: "diterima",
-      rejected: "ditolak",
-      ditolak: "ditolak",
+      accepted: "accepted",
+      diterima: "accepted",
+      rejected: "rejected",
+      ditolak: "rejected",
       pending: "pending",
-      dicek: "dicek",
+      checking: "checking",
+      dicek: "pending",
     };
 
     const canonicalStatus = STATUS_MAP[newStatus];

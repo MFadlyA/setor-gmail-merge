@@ -3,6 +3,10 @@ import {
   isPendingDepositStatus,
   isRejectedDepositStatus,
   isIssueDepositStatus,
+  isIssueCheckStatus,
+  isDepositProblematic,
+  isDepositPendingQueue,
+  isDepositLivePending,
 } from "@/lib/mock-data";
 
 export type DepositReasonKey =
@@ -85,11 +89,15 @@ function humanizeStatusSlug(raw: string): string {
 }
 
 /**
- * Maps `deposits.status` (authoritative source — never `check_result`)
+ * Maps `deposits.status` (and optional `deposits.check_status`)
  * into a structured status/reason descriptor for badges and filters.
  */
-export function getDepositReasonMeta(status?: string | null): DepositReasonMeta {
+export function getDepositReasonMeta(
+  status?: string | null,
+  checkStatus?: string | null
+): DepositReasonMeta {
   const s = String(status || "").toLowerCase().trim();
+  const cs = String(checkStatus || "").toLowerCase().trim();
 
   if (isAcceptedDepositStatus(s)) {
     return {
@@ -103,10 +111,23 @@ export function getDepositReasonMeta(status?: string | null): DepositReasonMeta 
   }
 
   if (isPendingDepositStatus(s)) {
+    if (isIssueCheckStatus(cs)) {
+      return getDepositReasonMeta(cs);
+    }
+    if (cs === "live") {
+      return {
+        key: "live_pending",
+        label: "Live — Menunggu ACC",
+        shortLabel: "Live (Pending)",
+        badgeClass: "bg-teal-500/15 text-teal-300 border-teal-500/30",
+        dotClass: "bg-teal-400 animate-pulse",
+        isIssue: false,
+      };
+    }
     return {
-      key: "pending",
-      label: "Menunggu Cek",
-      shortLabel: "Dicek",
+      key: s === "checking" ? "checking" : "pending",
+      label: s === "checking" ? "Sedang Dicek" : "Menunggu Cek",
+      shortLabel: s === "checking" ? "Sedang Dicek" : "Dicek",
       badgeClass: "bg-sky-500/10 text-sky-400 border-sky-500/25",
       dotClass: "bg-sky-400 animate-pulse",
       isIssue: false,
@@ -119,6 +140,28 @@ export function getDepositReasonMeta(status?: string | null): DepositReasonMeta 
       label: "Ditolak",
       shortLabel: "Ditolak",
       badgeClass: "bg-rose-500/10 text-rose-400 border-rose-500/25",
+      dotClass: "bg-rose-400",
+      isIssue: false,
+    };
+  }
+
+  if (s === "live") {
+    return {
+      key: "live",
+      label: "Live",
+      shortLabel: "Live",
+      badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+      dotClass: "bg-emerald-400",
+      isIssue: false,
+    };
+  }
+
+  if (s === "dead") {
+    return {
+      key: "dead",
+      label: "Mati / Nonaktif",
+      shortLabel: "Mati",
+      badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/30",
       dotClass: "bg-rose-400",
       isIssue: false,
     };
@@ -203,10 +246,11 @@ export function getDepositReasonMeta(status?: string | null): DepositReasonMeta 
 
 export function matchesDepositReasonFilter(
   status: string | null | undefined,
-  reasonFilter: string
+  reasonFilter: string,
+  checkStatus?: string | null
 ): boolean {
   if (!reasonFilter || reasonFilter === "all") return true;
-  const meta = getDepositReasonMeta(status);
+  const meta = getDepositReasonMeta(status, checkStatus);
   if (!meta.isIssue) return false;
   if (reasonFilter === "unknown") {
     const standardKeys = new Set([
@@ -218,16 +262,24 @@ export function matchesDepositReasonFilter(
     ]);
     return meta.key === "unknown" || !standardKeys.has(meta.key);
   }
-  return meta.key === reasonFilter || String(status || "").toLowerCase().trim() === reasonFilter;
+  const effectiveRaw = isPendingDepositStatus(status) && checkStatus ? checkStatus : status;
+  return (
+    meta.key === reasonFilter ||
+    String(effectiveRaw || "").toLowerCase().trim() === reasonFilter
+  );
 }
 
 /**
  * Numeric rank used when sorting the Setor Gmail table by Status column.
- * Orders actionable items first: Butuh Tindakan -> Menunggu Cek -> Diterima -> Ditolak.
+ * Orders actionable items first: Live (Pending ACC) -> Butuh Tindakan -> Menunggu Cek -> Diterima -> Ditolak.
  */
-export function getDepositStatusSortRank(status?: string | null): number {
-  if (isIssueDepositStatus(status)) return 1;
-  if (isPendingDepositStatus(status)) return 2;
+export function getDepositStatusSortRank(
+  status?: string | null,
+  checkStatus?: string | null
+): number {
+  if (isDepositLivePending(status, checkStatus)) return 0;
+  if (isDepositProblematic(status, checkStatus)) return 1;
+  if (isDepositPendingQueue(status, checkStatus)) return 2;
   if (isAcceptedDepositStatus(status)) return 3;
   if (isRejectedDepositStatus(status)) return 4;
   return 5;
