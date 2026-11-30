@@ -1,9 +1,8 @@
 -- ==============================================================================
 -- SETOR GMAIL BY WINTER - COMPLETE DATABASE SCHEMA (SUPABASE / PUBLIC SCHEMA)
 -- Regenerated from live DB via: pg_dump --schema-only --schema=public
--- Dumped from PostgreSQL 17.11 (post-Fase 2b, 2026-12-01):
--- English statuses, deposit_credentials, deposit_checks, deposit_categories,
--- without legacy columns or unused tables.
+-- Post-Fase 2b + cleanup (2026-12-01): English statuses, deposit_credentials,
+-- deposit_checks, deposit_categories, clean RLS policies & processing default.
 -- ==============================================================================
 
 SET statement_timeout = 0;
@@ -454,7 +453,7 @@ CREATE TABLE public.withdrawals (
     method character varying(20) NOT NULL,
     account_number character varying(20) NOT NULL,
     account_name character varying(255),
-    status character varying(20) DEFAULT 'diproses'::character varying NOT NULL,
+    status character varying(20) DEFAULT 'processing'::character varying NOT NULL,
     admin_note text,
     processed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
@@ -496,14 +495,6 @@ ALTER TABLE ONLY public.audit_logs
 
 ALTER TABLE ONLY public.dana_webhook_logs
     ADD CONSTRAINT dana_webhook_logs_pkey PRIMARY KEY (id);
-
-
---
--- Name: deposit_categories deposit_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.deposit_categories
-    ADD CONSTRAINT deposit_categories_pkey PRIMARY KEY (id);
 
 
 --
@@ -552,6 +543,14 @@ ALTER TABLE ONLY public.profiles
 
 ALTER TABLE ONLY public.profiles
     ADD CONSTRAINT profiles_telegram_chat_id_key UNIQUE (telegram_chat_id);
+
+
+--
+-- Name: deposit_categories deposit_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.deposit_categories
+    ADD CONSTRAINT deposit_categories_pkey PRIMARY KEY (id);
 
 
 --
@@ -924,20 +923,6 @@ CREATE POLICY "Public read categories" ON public.deposit_categories FOR SELECT U
 --
 
 CREATE POLICY "Public read settings" ON public.app_settings FOR SELECT USING (true);
-
-
---
--- Name: deposits User manage own deposits; Type: POLICY; Schema: public; Owner: postgres
---
-
-CREATE POLICY "User manage own deposits" ON public.deposits USING ((auth.uid() = user_id));
-
-
---
--- Name: withdrawals User manage own withdrawals; Type: POLICY; Schema: public; Owner: postgres
---
-
-CREATE POLICY "User manage own withdrawals" ON public.withdrawals USING ((auth.uid() = user_id));
 
 
 --
@@ -1402,3 +1387,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO authenticated;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+
+
+--
+-- PostgreSQL database dump complete
+--
+
+
