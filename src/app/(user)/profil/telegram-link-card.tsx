@@ -192,21 +192,16 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
         </div>
 
         {!isLoading && available && !linked && (
-          <div className="space-y-2">
-            <p className="text-[11px] leading-relaxed text-zinc-300">
-              Lebih praktis langsung dari chat! <span className="text-sky-300 font-semibold">Setor Gmail langsung lewat Telegram</span>, pantau status ACC &amp; cair DANA real-time tanpa perlu bolak-balik buka web.
-            </p>
-            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
-              <span className="rounded-full border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-sky-200">
-                ⚡ Setor Gmail via Bot
-              </span>
-              <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
-                🔔 Notif ACC &amp; WD Instan
-              </span>
-              <span className="rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2 py-0.5 text-indigo-200">
-                💸 Tarik Saldo di Chat
-              </span>
-            </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+            <span className="rounded-full border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-sky-200">
+              ⚡ Setor Gmail via Bot
+            </span>
+            <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+              🔔 Notif ACC &amp; WD Instan
+            </span>
+            <span className="rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2 py-0.5 text-indigo-200">
+              💸 Tarik Saldo di Chat
+            </span>
           </div>
         )}
 
