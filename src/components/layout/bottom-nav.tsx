@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, ShieldCheck, User, Send } from "lucide-react";
+import { Home, ShieldCheck, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -11,14 +11,8 @@ type NavItem = {
   icon: typeof Home;
 };
 
-const navItemsBeforeSetor: NavItem[] = [
-  { href: "/", label: "Beranda", icon: Home },
-];
-
-const navItemsAfterSetor: NavItem[] = [
-  { href: "/checker", label: "Checker", icon: ShieldCheck },
-  { href: "/profil", label: "Profil", icon: User },
-];
+const leftItem: NavItem = { href: "/", label: "Beranda", icon: Home };
+const rightItem: NavItem = { href: "/checker", label: "Checker", icon: ShieldCheck };
 
 function isActive(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
@@ -63,7 +57,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   );
 }
 
-/** Floating bottom navigation: Beranda · [Setor] · Checker · Profil */
+/** Floating bottom navigation: Beranda · [Setor] · Checker */
 export function BottomNav() {
   const pathname = usePathname();
   const setorActive = isActive(pathname, "/setor");
@@ -73,13 +67,11 @@ export function BottomNav() {
       aria-label="Navigasi utama"
       className="fixed inset-x-0 bottom-0 z-50 pointer-events-none px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] sm:px-6"
     >
-      <div className="mx-auto w-full max-w-md pointer-events-auto">
-        <div className="grid grid-cols-4 items-center gap-1 rounded-[1.85rem] border border-white/[0.12] bg-[#101118]/92 px-2 pt-2.5 pb-2 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl sm:gap-2 sm:px-3">
-          {navItemsBeforeSetor.map((item) => (
-            <NavLink key={item.href} item={item} pathname={pathname} />
-          ))}
+      <div className="mx-auto w-full max-w-sm pointer-events-auto">
+        <div className="grid grid-cols-3 items-center gap-1.5 rounded-[1.85rem] border border-white/[0.12] bg-[#101118]/92 px-2.5 pt-2.5 pb-2 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl sm:gap-2 sm:px-3">
+          <NavLink item={leftItem} pathname={pathname} />
 
-          {/* Elevated circular Setor slot aligned directly above its label */}
+          {/* Elevated circular Setor button dead-center */}
           <div className="relative flex flex-col items-center justify-center">
             <Link
               href="/setor"
@@ -124,9 +116,7 @@ export function BottomNav() {
             </Link>
           </div>
 
-          {navItemsAfterSetor.map((item) => (
-            <NavLink key={item.href} item={item} pathname={pathname} />
-          ))}
+          <NavLink item={rightItem} pathname={pathname} />
         </div>
       </div>
     </nav>

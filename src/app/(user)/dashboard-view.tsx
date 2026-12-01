@@ -1,77 +1,26 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { toast } from "sonner";
 import {
   Wallet,
-  ShieldCheck,
-  Scale,
-  FileText,
-  Send,
-  Sparkles,
   Target,
   Zap,
   CheckCircle2,
   LogOut,
   MessageCircle,
-  type LucideIcon,
 } from "lucide-react";
-import { Card, SectionHeading } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { PageShell, Reveal } from "@/components/layout/page-shell";
-import { RulesModal } from "./setor/rules-modal";
 import { TarikSaldoModal } from "./saldo/tarik-saldo-modal";
 import { RiwayatSection } from "./riwayat/riwayat-view";
 import { ProfileIdentityCard } from "@/components/user/profile-identity-card";
-import { TelegramLinkCard } from "./profil/telegram-link-card";
-import {
-  quickMenuItems,
-  type QuickMenuIconName,
-} from "@/lib/mock-data";
-import { cn, formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/lib/utils";
 import { useUserProfile } from "@/context/user-profile-context";
 import { Skeleton } from "@/components/ui/skeleton";
 import { updateUserDepositsContact } from "@/lib/supabase";
 
-const iconMap: Record<QuickMenuIconName, LucideIcon> = {
-  send: Send,
-  scale: Scale,
-  "shield-check": ShieldCheck,
-  "file-text": FileText,
-};
-
-const quickMenuThemes: Record<
-  string,
-  {
-    bgGradient: string;
-    shadow: string;
-    hoverShadow: string;
-  }
-> = {
-  setor: {
-    bgGradient: "bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600",
-    shadow: "shadow-lg shadow-sky-500/30",
-    hoverShadow: "group-hover:shadow-sky-500/50",
-  },
-  rules: {
-    bgGradient: "bg-gradient-to-br from-violet-500 via-purple-500 to-fuchsia-600",
-    shadow: "shadow-lg shadow-fuchsia-500/25",
-    hoverShadow: "group-hover:shadow-fuchsia-500/45",
-  },
-  checker: {
-    bgGradient: "bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600",
-    shadow: "shadow-lg shadow-emerald-500/25",
-    hoverShadow: "group-hover:shadow-emerald-500/45",
-  },
-  laporan: {
-    bgGradient: "bg-gradient-to-br from-cyan-400 via-sky-500 to-indigo-500",
-    shadow: "shadow-lg shadow-cyan-500/25",
-    hoverShadow: "group-hover:shadow-cyan-500/45",
-  },
-};
-
 export function DashboardView() {
-  const [rulesOpen, setRulesOpen] = React.useState(false);
   const [tarikModalOpen, setTarikModalOpen] = React.useState(false);
   const [depositSuccessPopup, setDepositSuccessPopup] = React.useState<{
     count: number;
@@ -120,31 +69,14 @@ export function DashboardView() {
       setIsSavingContact(false);
     }
   };
+
   const {
     wallet,
-    stats: userStats,
-    tickets,
     siteConfig,
     isWalletLoading,
     refreshWallet,
     refreshHistory,
   } = useUserProfile();
-
-  const adminReplyBadgeCount = React.useMemo(() => {
-    let count = 0;
-    for (const t of tickets || []) {
-      const replies = Array.isArray(t.replies) ? t.replies : [];
-      if (replies.some((r) => r.from === "admin")) count += 1;
-    }
-    return count;
-  }, [tickets]);
-
-  const handleMenuClick = (label: string, href: string) => {
-    if (href.startsWith("/")) return;
-    toast.info(`Menu "${label}"`, {
-      description: "Fitur sedang dalam proses integrasi.",
-    });
-  };
 
   const pricePerGmail = siteConfig?.price_per_gmail || 1500;
   const minWithdrawal = siteConfig?.min_withdrawal || wallet.minimumWithdrawal || 5000;
@@ -153,7 +85,7 @@ export function DashboardView() {
     <PageShell>
       <div className="flex flex-col justify-center min-h-[calc(100dvh-10rem)] py-5 sm:py-8">
         <div className="w-full my-auto space-y-5 sm:space-y-6">
-          {/* Hero row: balance card + setor CTA */}
+          {/* Hero row: Saldo Dompet Kamu + Profil & Notifikasi Telegram */}
           <div className="grid gap-4 md:gap-5 lg:grid-cols-2 lg:items-stretch">
             {/* Balance card */}
             <Reveal delay={60}>
@@ -233,185 +165,19 @@ export function DashboardView() {
               </Card>
             </Reveal>
 
-            {/* Profil Akun Card (tanpa saldo akun) */}
+            {/* Profil & Notifikasi Telegram Card */}
             <Reveal delay={110}>
               <ProfileIdentityCard />
             </Reveal>
           </div>
 
-          {/* Notifikasi Telegram */}
-          <Reveal delay={130}>
-            <TelegramLinkCard />
-          </Reveal>
-
-          {/* Ringkasan Setor & Riwayat Transaksi (digabung ke Beranda sebelum Menu Cepat) */}
+          {/* Ringkasan Setor & Riwayat Transaksi */}
           <div className="mt-5">
             <RiwayatSection />
           </div>
-
-          {/* Quick menu grid */}
-          <Reveal delay={180} className="mt-6">
-            <SectionHeading
-              title="Menu Cepat"
-              icon={<Sparkles className="size-4 text-sky-400" aria-hidden="true" />}
-            />
-            <div className="mt-3.5 rounded-3xl border border-white/10 bg-[#11131c]/88 p-3.5 sm:p-5 shadow-2xl backdrop-blur-2xl">
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-                {quickMenuItems.map((item, index) => {
-                  const Icon = iconMap[item.iconName];
-                  const theme = quickMenuThemes[item.key] || {
-                    bgGradient: "bg-gradient-to-br from-sky-400 to-blue-600",
-                    shadow: "shadow-lg shadow-sky-500/25",
-                    hoverShadow: "group-hover:shadow-sky-500/45",
-                  };
-
-                  const activeDotCount =
-                    item.key === "laporan"
-                      ? adminReplyBadgeCount
-                      : item.key === "setor"
-                        ? userStats.bermasalah ?? 0
-                        : item.key === "checker"
-                          ? userStats.pending
-                          : 0;
-
-                  const dotTone =
-                    item.key === "laporan"
-                      ? "bg-emerald-500 text-white"
-                      : item.key === "setor"
-                        ? "bg-amber-500 text-zinc-950"
-                        : "bg-sky-400 text-zinc-950";
-
-                  const caption =
-                    item.key === "checker"
-                      ? {
-                          text: `${userStats.pending} dicek`,
-                          tone:
-                            userStats.pending > 0
-                              ? "border-sky-400/35 bg-sky-500/15 text-sky-300"
-                              : "border-white/10 bg-white/[0.04] text-zinc-400",
-                          dot: userStats.pending > 0 ? "bg-sky-400" : "bg-zinc-500",
-                        }
-                      : item.key === "laporan"
-                        ? {
-                            text:
-                              adminReplyBadgeCount > 0
-                                ? `${adminReplyBadgeCount} balasan`
-                                : tickets.length > 0
-                                  ? `${tickets.length} tiket`
-                                  : "0 balasan",
-                            tone:
-                              adminReplyBadgeCount > 0
-                                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
-                                : "border-white/10 bg-white/[0.04] text-zinc-400",
-                            dot: adminReplyBadgeCount > 0 ? "bg-emerald-400" : "bg-zinc-500",
-                          }
-                        : item.key === "setor"
-                          ? (userStats.bermasalah ?? 0) > 0
-                            ? {
-                                text: `${userStats.bermasalah} tindakan`,
-                                tone: "border-amber-400/35 bg-amber-500/15 text-amber-300",
-                                dot: "bg-amber-400",
-                              }
-                            : {
-                                text: "Siap setor",
-                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
-                                dot: "bg-emerald-400",
-                              }
-                          : item.action === "rules"
-                            ? {
-                                text: "Panduan",
-                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
-                                dot: "bg-zinc-500",
-                              }
-                            : {
-                                text: "Buka",
-                                tone: "border-white/10 bg-white/[0.04] text-zinc-400",
-                                dot: "bg-zinc-500",
-                              };
-
-                  const inner = (
-                    <>
-                      <div className="relative">
-                        <span
-                          className={cn(
-                            "flex size-12 items-center justify-center rounded-2xl text-white ring-1 ring-white/20 transition-all duration-300 ease-out group-hover:-translate-y-1 group-hover:scale-105 group-active:scale-95 sm:size-14 md:rounded-[1.2rem]",
-                            theme.bgGradient,
-                            theme.shadow,
-                            theme.hoverShadow,
-                          )}
-                        >
-                          <Icon
-                            className="size-5 sm:size-6 stroke-[2.2]"
-                            aria-hidden="true"
-                          />
-                        </span>
-                        {activeDotCount > 0 && (
-                          <span
-                            className={cn(
-                              "absolute -top-1.5 -right-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[0.62rem] font-black leading-none ring-2 ring-[#11131c] shadow-md tabular-nums",
-                              dotTone,
-                            )}
-                          >
-                            {activeDotCount > 99 ? "99+" : activeDotCount}
-                          </span>
-                        )}
-                      </div>
-                      <span className="mt-2.5 text-center text-[0.74rem] leading-tight font-extrabold text-white transition-colors duration-200 group-hover:text-sky-300 sm:text-[0.82rem]">
-                        {item.label}
-                      </span>
-                      <span
-                        className={cn(
-                          "mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.62rem] font-semibold leading-none tabular-nums",
-                          caption.tone,
-                        )}
-                      >
-                        <span className={cn("size-1.5 rounded-full", caption.dot)} aria-hidden="true" />
-                        <span>{caption.text}</span>
-                      </span>
-                    </>
-                  );
-                  const style = { animationDelay: `${200 + index * 30}ms` };
-                  const shared =
-                    "group flex flex-1 min-w-0 flex-col items-center justify-center rounded-2xl border border-white/[0.06] bg-white/[0.025] py-3.5 px-2 transition-all duration-200 hover:bg-white/[0.06] hover:border-white/15 active:scale-95 animate-fade-up cursor-pointer";
-
-                  if (item.action === "rules") {
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => setRulesOpen(true)}
-                        aria-haspopup="dialog"
-                        className={cn(shared)}
-                        style={style}
-                      >
-                        {inner}
-                      </button>
-                    );
-                  }
-
-                  return item.href.startsWith("/") ? (
-                    <Link key={item.key} href={item.href} className={cn(shared)} style={style}>
-                      {inner}
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => handleMenuClick(item.label, item.href)}
-                      className={cn(shared)}
-                      style={style}
-                    >
-                      {inner}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </Reveal>
         </div>
       </div>
 
-      <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
       <TarikSaldoModal
         open={tarikModalOpen}
         onClose={() => setTarikModalOpen(false)}
