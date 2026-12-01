@@ -202,42 +202,9 @@ export type MagneticButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> 
 
 export const MagneticButton = React.forwardRef<HTMLElement, MagneticButtonProps>(
   ({ className, children, as: Component = "button", ...props }, forwardedRef) => {
-    const localRef = useRef<HTMLElement>(null);
-
-    useEffect(() => {
-      if (typeof window === "undefined") return;
-      const element = localRef.current;
-      if (!element) return;
-
-      const handleMouseMove = (e: MouseEvent) => {
-        const rect = element.getBoundingClientRect();
-        const x = e.clientX - rect.left - rect.width / 2;
-        const y = e.clientY - rect.top - rect.height / 2;
-        element.style.transition = "transform 280ms cubic-bezier(0.16, 1, 0.3, 1)";
-        element.style.transform = `translate3d(${(x * 0.24).toFixed(2)}px, ${(y * 0.24).toFixed(2)}px, 0) scale(1.03)`;
-      };
-
-      const handleMouseLeave = () => {
-        element.style.transition = "transform 520ms cubic-bezier(0.22, 1.4, 0.36, 1)";
-        element.style.transform = "translate3d(0, 0, 0) scale(1)";
-      };
-
-      element.addEventListener("mousemove", handleMouseMove);
-      element.addEventListener("mouseleave", handleMouseLeave);
-
-      return () => {
-        element.removeEventListener("mousemove", handleMouseMove);
-        element.removeEventListener("mouseleave", handleMouseLeave);
-      };
-    }, []);
-
     return (
       <Component
-        ref={(node: HTMLElement) => {
-          (localRef as any).current = node;
-          if (typeof forwardedRef === "function") forwardedRef(node);
-          else if (forwardedRef) (forwardedRef as any).current = node;
-        }}
+        ref={forwardedRef}
         className={cn("cursor-pointer", className)}
         {...props}
       >
@@ -841,80 +808,8 @@ export function CinematicFooter({
           </div>
         </div>
 
-        {/* Pojok Kanan Bawah: Tech Stack Logos + Crafted by */}
+        {/* Pojok Kanan Bawah: Crafted by */}
         <div className="flex flex-wrap justify-center sm:justify-end items-center gap-2">
-          {/* DANA Protection */}
-          <div className="footer-glass-pill px-3.5 py-2 rounded-full flex items-center gap-1.5 cursor-default border-[#118EEA]/35 shadow-lg">
-            <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M8.5 10V7.5a3.5 3.5 0 1 1 7 0V10"
-                stroke="#118EEA"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <circle cx="12" cy="14.8" r="6.5" fill="#118EEA" />
-              <path
-                d="M8.4 13.8c1.5-.9 3.3-.9 4.8 0 1 .6 1.8.6 2.5.2v2.1c-.7.4-1.5.4-2.5-.2-1.5-.9-3.3-.9-4.8 0v-2.1Z"
-                fill="#FFFFFF"
-              />
-            </svg>
-            <span className="text-[#38bdf8] text-[11px] font-extrabold tracking-wide uppercase">
-              DANA Protection
-            </span>
-          </div>
-
-          {/* Cloudflare */}
-          <div className="footer-glass-pill px-3.5 py-2 rounded-full flex items-center gap-1.5 cursor-default border-white/10 shadow-lg">
-            <svg className="size-4 shrink-0" viewBox="0 0 64 32" fill="none" aria-hidden="true">
-              <path
-                d="M44.3 25.4H14.5c-4.3 0-7.8-3.4-7.8-7.7 0-3.8 2.8-7 6.5-7.6C14.7 5.7 19 2.6 24 2.6c5.8 0 10.6 4.4 11.2 10 .9-.4 1.9-.6 3-.6 3.7 0 6.7 2.8 7 6.4 3 .5 5.3 3.1 5.3 6.2 0 .3 0 .5-.1.8H44.3z"
-                fill="#F38020"
-              />
-              <path
-                d="M47.4 18.6c-.4 0-.9.1-1.3.2-.5-3.3-3.4-5.8-6.8-5.8-1 0-2 .2-2.8.6-.4.2-.7.6-.6 1.1l.4 2.6c.1.7.7 1.2 1.4 1.2h10.8c2.2 0 4 1.7 4.2 3.9h3.9c.1-.3.1-.6.1-.9 0-3.5-2.8-6.3-6.3-6.3-1.1 0-2.1.3-3 .8v2.6z"
-                fill="#FAAE40"
-              />
-            </svg>
-            <span className="text-zinc-200 text-xs font-bold tracking-wide">Cloudflare</span>
-          </div>
-
-          {/* Supabase */}
-          <div className="footer-glass-pill px-3.5 py-2 rounded-full flex items-center gap-1.5 cursor-default border-white/10 shadow-lg">
-            <svg className="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M13.5 21.3c-.6.7-1.8.3-1.8-.6V13h7.1c1 0 1.6 1.2.9 2l-6.2 6.3Z"
-                fill="#3ECF8E"
-              />
-              <path
-                d="M10.5 2.7c.6-.7 1.8-.3 1.8.6V11H5.2c-1 0-1.6-1.2-.9-2l6.2-6.3Z"
-                fill="#24B47E"
-              />
-            </svg>
-            <span className="text-zinc-200 text-xs font-bold tracking-wide">Supabase</span>
-          </div>
-
-          {/* Google Cloud */}
-          <div className="footer-glass-pill px-3.5 py-2 rounded-full flex items-center gap-1.5 cursor-default border-white/10 shadow-lg">
-            <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M12.2 6.8a4.6 4.6 0 0 1 3.3 1.4l2.1-2.1A7.5 7.5 0 0 0 5.4 9.5l2.8.8a4.6 4.6 0 0 1 4-3.5Z" fill="#EA4335" />
-              <path d="M18.6 10.6a4.4 4.4 0 0 0-1-4.5l-2.1 2.1a2.6 2.6 0 0 1 .7 1.8v.4h1.6a2.4 2.4 0 0 1 0 4.8h-5.6v2.8h5.6a5.2 5.2 0 0 0 .8-10.3Z" fill="#4285F4" />
-              <path d="M7.6 18h4.6v-2.8H7.6a2.3 2.3 0 0 1-1.6-.7l-2 2A5.1 5.1 0 0 0 7.6 18Z" fill="#34A853" />
-              <path d="M7.6 10.4a2.4 2.4 0 0 0-.6.1L5.4 9.5a5.1 5.1 0 0 0-1.4 7l2-2a2.3 2.3 0 0 1 1.6-4.1Z" fill="#FBBC05" />
-            </svg>
-            <span className="text-zinc-200 text-xs font-bold tracking-wide">Google Cloud</span>
-          </div>
-
-          {/* Resend */}
-          <div className="footer-glass-pill px-3.5 py-2 rounded-full flex items-center gap-1.5 cursor-default border-white/10 shadow-lg">
-            <svg className="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M5 4h8.2a5.3 5.3 0 0 1 2.4 10L20 20h-4.1l-3.9-5.3H8.5V20H5V4Zm3.5 3.1v4.6h4.4a2.3 2.3 0 1 0 0-4.6H8.5Z"
-                fill="#FFFFFF"
-              />
-            </svg>
-            <span className="text-zinc-200 text-xs font-bold tracking-wide">Resend</span>
-          </div>
-
           {/* Crafted by */}
           <div className="footer-glass-pill px-4 py-2 rounded-full flex items-center gap-1.5 cursor-default border-white/10 shadow-lg">
             <span className="text-zinc-400 text-[10px] md:text-xs font-semibold uppercase tracking-wider">

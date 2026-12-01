@@ -244,7 +244,7 @@ const STATUS_FILTER_LABELS: Record<RiwayatStatusFilter, string> = {
   ditolak: "Ditolak",
 };
 
-export function RiwayatView() {
+export function RiwayatSection() {
   const { deposits, isDepositsLoading } = useUserProfile();
   const [range, setRange] = React.useState<TimeRange>("all");
   const [statusFilter, setStatusFilter] = React.useState<RiwayatStatusFilter>("semua");
@@ -348,144 +348,152 @@ export function RiwayatView() {
   };
 
   return (
+    <div id="riwayat-setoran" className="w-full space-y-5">
+      {/* Ringkasan status */}
+      <Reveal delay={140}>
+        <SectionHeading
+          title="Ringkasan Status"
+          icon={<ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />}
+        />
+
+        {/* Filter Rentang Waktu (Hari ini, 7 Hari, 30 Hari, Semua) */}
+        <div className="mt-3.5 mb-3.5 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5 shadow-card md:gap-3 md:p-2">
+          <span className="flex shrink-0 items-center gap-1.5 pl-2 pr-1 text-[0.72rem] font-semibold text-zinc-400">
+            <CalendarDays className="size-3.5" aria-hidden="true" />
+          </span>
+          {timeRanges.map((option) => {
+            const isActive = range === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setRange(option.value)}
+                aria-pressed={isActive}
+                className={cn(
+                  "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
+                  isActive
+                    ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
+                    : "text-zinc-400 hover:bg-white/5 hover:text-white",
+                )}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <StatusSummaryGrid
+          items={riwayatStatusItems}
+          isLoading={isDepositsLoading}
+          activeId={statusFilter}
+          onSelect={handleStatusCardSelect}
+        />
+      </Reveal>
+
+      {/* List */}
+      <Reveal delay={160}>
+        {isDepositsLoading ? (
+          <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-3.5 w-32" />
+            </div>
+            <div className="divide-y divide-white/10">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 md:px-6 md:py-4">
+                  <Skeleton className="size-10 md:size-11 rounded-2xl shrink-0" />
+                  <div className="flex-1 space-y-1.5 min-w-0">
+                    <Skeleton className="h-4 w-44" />
+                    <Skeleton className="h-3 w-32" />
+                  </div>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <Skeleton className="h-4 w-16" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        ) : filtered.length > 0 ? (
+          <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+              <div className="flex items-center gap-2">
+                <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
+                {statusFilter !== "semua" && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter("semua")}
+                    className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                  >
+                    {STATUS_FILTER_LABELS[statusFilter]} ×
+                  </button>
+                )}
+              </div>
+              <span className="text-[0.72rem] text-zinc-400">
+                {filtered.length} data · {range === "today" ? "Hari ini" : range === "7d" ? "7 Hari" : range === "30d" ? "30 Hari" : "Semua"}
+              </span>
+            </div>
+            <div className="divide-y divide-white/10">
+              {filtered.map((record, index) => (
+                <DepositRow key={record.id} record={record} index={index} />
+              ))}
+            </div>
+          </Card>
+        ) : (
+          <EmptyState
+            icon={<Mail className="size-6 text-sky-400" aria-hidden="true" />}
+            title="Tidak ada setoran"
+            description={
+              statusFilter !== "semua"
+                ? `Tidak ada setoran dengan status "${STATUS_FILTER_LABELS[statusFilter]}" pada periode ini.`
+                : "Belum ada setoran pada periode ini."
+            }
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {statusFilter !== "semua" && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter("semua")}
+                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
+                  >
+                    Tampilkan Semua Status
+                  </button>
+                )}
+                <Link
+                  href="/setor"
+                  className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500 transition-all active:scale-95"
+                >
+                  Setor Sekarang
+                </Link>
+              </div>
+            }
+          />
+        )}
+      </Reveal>
+
+      {/* See all when filtered to narrower range */}
+      {filtered.length > 0 && range !== "all" && (
+        <Reveal delay={180}>
+          <button
+            type="button"
+            onClick={() => setRange("all")}
+            className="flex w-full items-center justify-center gap-1 rounded-2xl py-2.5 text-[0.78rem] font-semibold text-sky-400 transition-colors duration-300 hover:bg-sky-500/10 hover:text-sky-300 cursor-pointer"
+          >
+            Tampilkan semua riwayat
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </button>
+        </Reveal>
+      )}
+    </div>
+  );
+}
+
+export function RiwayatView() {
+  return (
     <PageShell>
       <div className="flex flex-col justify-center min-h-[calc(100dvh-10rem)] py-6 sm:py-10">
-        <div className="w-full my-auto space-y-5">
-          {/* Ringkasan status */}
-          <Reveal delay={40}>
-            <SectionHeading
-              title="Ringkasan Status"
-              icon={<ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />}
-            />
-
-            {/* Filter Rentang Waktu (Hari ini, 7 Hari, 30 Hari, Semua) ditaruh tepat di bawah teks Ringkasan Status dan di atas Card Total Setoran dll */}
-            <div className="mt-3.5 mb-3.5 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5 shadow-card md:gap-3 md:p-2">
-              <span className="flex shrink-0 items-center gap-1.5 pl-2 pr-1 text-[0.72rem] font-semibold text-zinc-400">
-                <CalendarDays className="size-3.5" aria-hidden="true" />
-              </span>
-              {timeRanges.map((option) => {
-                const isActive = range === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setRange(option.value)}
-                    aria-pressed={isActive}
-                    className={cn(
-                      "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
-                      isActive
-                        ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
-                        : "text-zinc-400 hover:bg-white/5 hover:text-white",
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <StatusSummaryGrid
-              items={riwayatStatusItems}
-              isLoading={isDepositsLoading}
-              activeId={statusFilter}
-              onSelect={handleStatusCardSelect}
-            />
-          </Reveal>
-
-          {/* List */}
-          <Reveal delay={80}>
-            {isDepositsLoading ? (
-              <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
-                <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-3.5 w-32" />
-                </div>
-                <div className="divide-y divide-white/10">
-                  {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 md:px-6 md:py-4">
-                      <Skeleton className="size-10 md:size-11 rounded-2xl shrink-0" />
-                      <div className="flex-1 space-y-1.5 min-w-0">
-                        <Skeleton className="h-4 w-44" />
-                        <Skeleton className="h-3 w-32" />
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <Skeleton className="h-4 w-16" />
-                        <Skeleton className="h-5 w-16 rounded-full" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            ) : filtered.length > 0 ? (
-              <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
-                  <div className="flex items-center gap-2">
-                    <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
-                    {statusFilter !== "semua" && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter("semua")}
-                        className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
-                      >
-                        {STATUS_FILTER_LABELS[statusFilter]} ×
-                      </button>
-                    )}
-                  </div>
-                  <span className="text-[0.72rem] text-zinc-400">
-                    {filtered.length} data · {range === "today" ? "Hari ini" : range === "7d" ? "7 Hari" : range === "30d" ? "30 Hari" : "Semua"}
-                  </span>
-                </div>
-                <div className="divide-y divide-white/10">
-                  {filtered.map((record, index) => (
-                    <DepositRow key={record.id} record={record} index={index} />
-                  ))}
-                </div>
-              </Card>
-            ) : (
-              <EmptyState
-                icon={<Mail className="size-6 text-sky-400" aria-hidden="true" />}
-                title="Tidak ada setoran"
-                description={
-                  statusFilter !== "semua"
-                    ? `Tidak ada setoran dengan status "${STATUS_FILTER_LABELS[statusFilter]}" pada periode ini.`
-                    : "Belum ada setoran pada periode ini."
-                }
-                action={
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {statusFilter !== "semua" && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter("semua")}
-                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
-                      >
-                        Tampilkan Semua Status
-                      </button>
-                    )}
-                    <Link
-                      href="/setor"
-                      className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500 transition-all active:scale-95"
-                    >
-                      Setor Sekarang
-                    </Link>
-                  </div>
-                }
-              />
-            )}
-          </Reveal>
-
-          {/* See all */}
-          {filtered.length > 0 && (
-            <Reveal delay={240} className="mt-4">
-              <button
-                type="button"
-                onClick={() => setRange("30d")}
-                className="flex w-full items-center justify-center gap-1 rounded-2xl py-2.5 text-[0.78rem] font-semibold text-sky-400 transition-colors duration-300 hover:bg-sky-500/10 hover:text-sky-300 cursor-pointer"
-              >
-                Muat lebih banyak
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </button>
-            </Reveal>
-          )}
+        <div className="w-full my-auto">
+          <RiwayatSection />
         </div>
       </div>
     </PageShell>

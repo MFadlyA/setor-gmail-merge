@@ -1,14 +1,5 @@
-import type { Metadata } from "next";
-import { RiwayatView } from "./riwayat-view";
-
-export const metadata: Metadata = {
-  title: "Riwayat Setoran",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+import { redirect } from "next/navigation";
 
 export default function RiwayatPage() {
-  return <RiwayatView />;
+  redirect("/");
 }

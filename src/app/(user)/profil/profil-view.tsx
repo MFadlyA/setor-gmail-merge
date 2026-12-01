@@ -4,7 +4,6 @@ import * as React from "react";
 import { toast } from "sonner";
 import {
   Camera,
-  LogOut,
   User,
   Mail,
   Calendar,
@@ -24,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useUserProfile } from "@/context/user-profile-context";
-import { clearClientSessionState } from "@/lib/supabase/session-bridge";
 import { cn, formatDateTime, formatIDR } from "@/lib/utils";
 import { TarikSaldoModal } from "@/app/(user)/saldo/tarik-saldo-modal";
 import { TelegramLinkCard } from "@/app/(user)/profil/telegram-link-card";
@@ -288,7 +286,7 @@ export function ProfilView() {
               className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-72 rounded-full bg-sky-500/10 blur-3xl"
             />
 
-            {/* Header: Profil & Saldo Akun + Keluar Akun */}
+            {/* Header: Profil & Saldo Akun */}
             <div className="relative flex items-center justify-between gap-3 pb-5 border-b border-white/10">
               <div className="flex items-center gap-2">
                 <span className="flex size-7.5 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-400 border border-sky-500/20 shadow-xs">
@@ -296,42 +294,6 @@ export function ProfilView() {
                 </span>
                 <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">Profil &amp; Saldo Akun</h3>
               </div>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await fetch("/api/auth/logout", {
-                      method: "POST",
-                      credentials: "same-origin",
-                      headers: {
-                        "X-Requested-With": "XMLHttpRequest",
-                      },
-                    }).catch(() => {});
-                  } catch {}
-                  clearClientSessionState();
-                  try {
-                    localStorage.removeItem("setorgmail_cached_profile_v1");
-                    localStorage.removeItem("setorgmail_cached_stats_v1");
-                    localStorage.removeItem("setorgmail_cached_wallet_v1");
-                    localStorage.removeItem("setorgmail_cached_ewallets_v1");
-                    localStorage.removeItem("setorgmail_cached_deposits_v1");
-                    localStorage.removeItem("setorgmail_cached_withdrawals_v1");
-                    localStorage.removeItem("setorgmail_cached_transactions_v1");
-                    localStorage.removeItem("setorgmail_cached_tickets_v1");
-                    localStorage.removeItem("setorgmail_totp_accounts_v2");
-                    localStorage.removeItem("user_profile_avatar");
-                  } catch {}
-                  toast.success("Berhasil keluar akun", {
-                    description: "Sesi kamu telah diakhiri.",
-                  });
-                  window.location.href = "/login";
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-400 shadow-2xs transition-all hover:bg-rose-500/20 active:scale-95 cursor-pointer whitespace-nowrap"
-              >
-                <LogOut className="size-3.5 text-rose-400" />
-                <span>Keluar Akun</span>
-              </button>
             </div>
 
             {/* Bagian 1: Identitas User */}

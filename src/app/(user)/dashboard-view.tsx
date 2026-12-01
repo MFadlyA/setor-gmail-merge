@@ -2,11 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   Wallet,
-  History,
   ShieldCheck,
   Scale,
   FileText,
@@ -21,10 +19,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Card, SectionHeading } from "@/components/ui/card";
-import { StatusSummaryGrid, type StatusCardItem } from "@/components/ui/status-summary-cards";
 import { PageShell, Reveal } from "@/components/layout/page-shell";
 import { RulesModal } from "./setor/rules-modal";
 import { TarikSaldoModal } from "./saldo/tarik-saldo-modal";
+import { RiwayatSection } from "./riwayat/riwayat-view";
 import {
   quickMenuItems,
   type QuickMenuIconName,
@@ -72,7 +70,6 @@ const quickMenuThemes: Record<
 };
 
 export function DashboardView() {
-  const router = useRouter();
   const [rulesOpen, setRulesOpen] = React.useState(false);
   const [tarikModalOpen, setTarikModalOpen] = React.useState(false);
   const [depositSuccessPopup, setDepositSuccessPopup] = React.useState<{
@@ -123,13 +120,11 @@ export function DashboardView() {
     }
   };
   const {
-    userProfile,
     wallet,
     stats: userStats,
     tickets,
     siteConfig,
     isWalletLoading,
-    isStatsLoading,
     refreshWallet,
   } = useUserProfile();
 
@@ -152,72 +147,10 @@ export function DashboardView() {
   const pricePerGmail = siteConfig?.price_per_gmail || 1500;
   const minWithdrawal = siteConfig?.min_withdrawal || wallet.minimumWithdrawal || 5000;
 
-  const firstName = React.useMemo(() => {
-    const raw = (userProfile?.name || "").trim();
-    if (!raw || raw === "-" || raw === "Pengguna") return "Sobat";
-    return raw.split(/\s+/)[0];
-  }, [userProfile?.name]);
-
-  const dashboardStatusItems: StatusCardItem[] = React.useMemo(
-    () => [
-      {
-        id: "semua",
-        title: "Total Setoran",
-        value: userStats.total,
-        bg: "bg-zinc-950",
-        svgType: "circles",
-      },
-      {
-        id: "diterima",
-        title: "Diterima",
-        value: userStats.diterima,
-        bg: "bg-emerald-600",
-        svgType: "blur2",
-      },
-      {
-        id: "dicek",
-        title: "Di Cek",
-        value: userStats.pending,
-        bg: "bg-sky-600",
-        svgType: "blur4",
-      },
-      {
-        id: "bermasalah",
-        title: "Butuh Tindakan",
-        value: userStats.bermasalah ?? 0,
-        bg: "bg-amber-600",
-        svgType: "blur4",
-      },
-      {
-        id: "ditolak",
-        title: "Ditolak",
-        value: userStats.ditolak,
-        bg: "bg-rose-600",
-        svgType: "blur3",
-      },
-    ],
-    [userStats],
-  );
-
   return (
     <PageShell>
       <div className="flex flex-col justify-center min-h-[calc(100dvh-10rem)] py-5 sm:py-8">
         <div className="w-full my-auto space-y-5 sm:space-y-6">
-          {/* Welcome Strip */}
-          <Reveal delay={30}>
-            <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5">
-              <div>
-                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
-                  Halo,{" "}
-                  <span className="bg-gradient-to-r from-sky-300 via-cyan-300 to-blue-400 bg-clip-text text-transparent">
-                    {firstName}
-                  </span>{" "}
-                  👋
-                </h1>
-              </div>
-            </div>
-          </Reveal>
-
           {/* Hero row: balance card + setor CTA */}
           <div className="grid gap-4 md:gap-5 lg:grid-cols-2 lg:items-stretch">
             {/* Balance card */}
@@ -284,22 +217,15 @@ export function DashboardView() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div>
                     <button
                       type="button"
                       onClick={() => setTarikModalOpen(true)}
-                      className="btn-shimmer inline-flex h-11 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 text-[0.92rem] font-bold text-white shadow-lg shadow-sky-500/30 transition-all duration-300 ease-out hover:from-sky-300 hover:to-blue-500 hover:shadow-sky-500/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 active:scale-[0.99] cursor-pointer"
+                      className="btn-shimmer inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 text-[0.92rem] font-bold text-white shadow-lg shadow-sky-500/30 transition-all duration-300 ease-out hover:from-sky-300 hover:to-blue-500 hover:shadow-sky-500/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 active:scale-[0.99] cursor-pointer"
                     >
                       <Wallet className="size-4" aria-hidden="true" />
                       Tarik Saldo
                     </button>
-                    <Link
-                      href="/riwayat"
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-white/12 bg-white/[0.05] px-4 text-[0.92rem] font-bold text-zinc-200 shadow-sm transition-all duration-300 ease-out hover:bg-white/10 hover:border-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 active:scale-[0.99]"
-                    >
-                      <History className="size-4 text-sky-400" aria-hidden="true" />
-                      Riwayat
-                    </Link>
                   </div>
                 </div>
               </Card>
@@ -343,18 +269,10 @@ export function DashboardView() {
             </Reveal>
           </div>
 
-          {/* Status summary */}
-          <Reveal delay={140} className="mt-5">
-            <SectionHeading
-              title="Ringkasan Status"
-              icon={<ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />}
-            />
-            <StatusSummaryGrid
-              items={dashboardStatusItems}
-              isLoading={isStatsLoading}
-              onSelect={(id) => router.push(`/riwayat?status=${encodeURIComponent(id)}`)}
-            />
-          </Reveal>
+          {/* Ringkasan Status & Riwayat Setoran (digabung ke Beranda sebelum Menu Cepat) */}
+          <div className="mt-5">
+            <RiwayatSection />
+          </div>
 
           {/* Quick menu grid */}
           <Reveal delay={180} className="mt-6">

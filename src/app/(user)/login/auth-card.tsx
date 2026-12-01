@@ -15,8 +15,8 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
+import { Tabs } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { SakugaTabs } from "@/components/ui/sakuga-controls";
 import { Input, PasswordInput } from "@/components/ui/input";
 import { PasswordStrength, type PasswordRule } from "@/components/ui/password-strength";
 import { GoogleButton } from "./google-button";
@@ -47,6 +47,11 @@ const registerPasswordRules: PasswordRule[] = [
 ];
 
 const registerPasswordLabels = ["Kosong", "Lemah", "Cukup", "Bagus", "Kuat"];
+
+const authTabs = [
+  { value: "login" as const, label: "Masuk" },
+  { value: "register" as const, label: "Daftar" },
+];
 
 export interface AuthCardProps {
   onSuccess?: () => void;
@@ -410,18 +415,15 @@ export function AuthCard({
         </div>
       ) : (
         <>
-          <div className="mb-6">
-            <SakugaTabs
-              label="Mode autentikasi"
-              options={[
-                { value: "login", label: "Masuk" },
-                { value: "register", label: "Daftar" },
-              ]}
-              value={mode === "register" ? "register" : "login"}
-              onValueChange={(val) => switchMode(val === "register" ? "register" : "login")}
-              className="sk-tabs-full"
-            />
-          </div>
+          <Tabs
+            items={authTabs}
+            value={mode === "register" ? "register" : "login"}
+            onValueChange={(val) => switchMode(val)}
+            className="mb-6 bg-zinc-900/90 border border-zinc-800 p-1 rounded-full"
+            indicatorClassName="bg-zinc-800 border border-white/10 shadow-md"
+            activeClassName="text-white font-bold"
+            inactiveClassName="text-zinc-400 hover:text-zinc-200 font-medium"
+          />
 
           <div className="mb-4">
             <div className="grid grid-cols-2 gap-2.5">
