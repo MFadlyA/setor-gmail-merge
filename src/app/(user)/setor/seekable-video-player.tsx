@@ -38,7 +38,13 @@ const TUTORIAL_2FA_CHAPTERS: readonly VideoChapter[] = [
   { step: 9, title: "Kirim Setoran", startSec: 84, durationSec: 7 },
 ];
 
-export function SeekableVideoPlayer({ src }: { src: string }) {
+export function SeekableVideoPlayer({
+  src,
+  autoPlayOnMount = false,
+}: {
+  src: string;
+  autoPlayOnMount?: boolean;
+}) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [isPlaying, setIsPlaying] = React.useState(false);
@@ -46,6 +52,13 @@ export function SeekableVideoPlayer({ src }: { src: string }) {
   const [currentTime, setCurrentTime] = React.useState(0);
   const [duration, setDuration] = React.useState(0);
   const [isScrubbing, setIsScrubbing] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!autoPlayOnMount) return;
+    const el = videoRef.current;
+    if (!el) return;
+    el.play().catch(() => {});
+  }, [autoPlayOnMount]);
 
   const togglePlay = () => {
     const el = videoRef.current;
