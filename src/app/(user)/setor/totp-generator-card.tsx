@@ -10,8 +10,10 @@ import {
   ChevronDown,
   CheckCircle2,
   Mail,
+  PlayCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { SeekableVideoPlayer } from "./seekable-video-player";
 import {
   type TotpAccount,
   computeTotpCode,
@@ -225,6 +227,7 @@ export function TotpGeneratorCard({
   const [selectedEmail, setSelectedEmail] = React.useState("");
   const [manualEmailInput, setManualEmailInput] = React.useState("");
   const [secretInput, setSecretInput] = React.useState("");
+  const [showVideoTutorial, setShowVideoTutorial] = React.useState(false);
 
   // Email kandidat yang belum punya 2FA (otomatis hilang dari dropdown setelah dibuat)
   const availableEmails = React.useMemo(() => {
@@ -345,21 +348,50 @@ export function TotpGeneratorCard({
           </div>
         </div>
 
-        {max2fa > 0 && (
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border tabular-nums ${
-              isAllCandidatesFilled
-                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                : "bg-indigo-500/15 border-indigo-500/35 text-indigo-300"
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowVideoTutorial((prev) => !prev)}
+            aria-expanded={showVideoTutorial}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
+              showVideoTutorial
+                ? "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+                : "border border-sky-400/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 hover:text-white"
             }`}
           >
-            {isAllCandidatesFilled && <CheckCircle2 className="size-3.5 text-emerald-400" />}
-            <span>
-              {filledCount} / {max2fa} 2FA Terisi
+            <PlayCircle className="size-3.5 shrink-0" />
+            <span>{showVideoTutorial ? "Sembunyikan Video" : "Video Tutorial 2FA"}</span>
+            <ChevronDown
+              className={`size-3 transition-transform duration-200 ${
+                showVideoTutorial ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {max2fa > 0 && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border tabular-nums ${
+                isAllCandidatesFilled
+                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                  : "bg-indigo-500/15 border-indigo-500/35 text-indigo-300"
+              }`}
+            >
+              {isAllCandidatesFilled && <CheckCircle2 className="size-3.5 text-emerald-400" />}
+              <span>
+                {filledCount} / {max2fa} 2FA Terisi
+              </span>
             </span>
-          </span>
-        )}
+          )}
+        </div>
       </div>
+
+      {showVideoTutorial && (
+        <div className="mt-3.5 rounded-2xl border border-white/10 bg-black/35 p-3 sm:p-3.5">
+          <div className="max-w-2xl mx-auto">
+            <SeekableVideoPlayer src="/tutor-2fa.mp4" autoPlayOnMount />
+          </div>
+        </div>
+      )}
 
       {mode === "fresh" && max2fa === 0 ? (
         <div className="mt-3.5 rounded-xl border border-white/10 bg-black/35 px-4 py-3 text-center text-xs text-zinc-400">

@@ -14,19 +14,16 @@ import {
   RefreshCw,
   Clock,
   CheckCircle2,
-  ChevronDown,
   Calendar,
   ShieldAlert,
   KeyRound,
   Mail,
-  PlayCircle,
   Plus,
 } from "lucide-react";
 import { PageShell, Reveal } from "@/components/layout/page-shell";
 import { Modal, ModalCloseButton } from "@/components/ui/modal";
 import { defaultPassword } from "@/lib/mock-data";
 import { TotpGeneratorCard } from "./totp-generator-card";
-import { SeekableVideoPlayer } from "./seekable-video-player";
 import { cn, formatIDR } from "@/lib/utils";
 import {
   getStoredGeneratedGmails,
@@ -191,7 +188,6 @@ export function SetorView() {
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [copiedPassword, setCopiedPassword] = React.useState(false);
   const [showRulesModal, setShowRulesModal] = React.useState(false);
-  const [showVideoTutorial, setShowVideoTutorial] = React.useState(false);
 
   // Generator State
   const [isMounted, setIsMounted] = React.useState(false);
@@ -1290,7 +1286,7 @@ export function SetorView() {
 
                     const steps = [
                       { step: "1", label: "Generate", done: step1Done, targetId: "step-generate" },
-                      { step: "2", label: "Salin & Bikin", done: step2Done, targetId: "step-video-2fa" },
+                      { step: "2", label: "Salin & Bikin", done: step2Done, targetId: "step-totp-2fa" },
                       { step: "3", label: "Isi 2FA", done: step3Done, targetId: "step-totp-2fa" },
                       { step: "4", label: "Setor", done: step4Done, targetId: "step-submit-setor" },
                     ];
@@ -1596,57 +1592,7 @@ export function SetorView() {
           </div>
         </Reveal>
 
-        {/* 2.4. Video Tutorial Pasang 2FA (Tersembunyi secara default, klik untuk tampilkan & putar) */}
-        <Reveal delay={40}>
-          <div id="step-video-2fa" className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#11131c]/90 p-3.5 sm:p-4 shadow-2xl backdrop-blur-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400">
-                  <PlayCircle className="size-4" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-xs sm:text-sm font-extrabold text-white tracking-tight leading-tight">
-                    Video Tutorial 2FA Google
-                  </h3>
-                  <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
-                    {showVideoTutorial
-                      ? "Geser garis durasi untuk melompat ke detik yang dibutuhkan."
-                      : "Panduan singkat 1:30 cara pasang 2FA & ambil Secret Key."}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowVideoTutorial((prev) => !prev)}
-                aria-expanded={showVideoTutorial}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-95 shrink-0",
-                  showVideoTutorial
-                    ? "border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
-                    : "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500"
-                )}
-              >
-                <PlayCircle className="size-3.5 shrink-0" />
-                <span>{showVideoTutorial ? "Sembunyikan Video" : "Tampilkan & Putar"}</span>
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 transition-transform duration-200",
-                    showVideoTutorial && "rotate-180"
-                  )}
-                />
-              </button>
-            </div>
-
-            {showVideoTutorial && (
-              <div className="mt-3.5 pt-3.5 border-t border-white/10 max-w-2xl mx-auto">
-                <SeekableVideoPlayer src="/tutor-2fa.mp4" autoPlayOnMount />
-              </div>
-            )}
-          </div>
-        </Reveal>
-
-        {/* 3. Form Kolom Setoran dengan Checker & Winter 2FA Terintegrasi */}
+        {/* 2. Form Kolom Setoran dengan Checker & Winter 2FA Terintegrasi */}
         <Reveal delay={60} className="relative z-30">
           <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl overflow-visible">
             {/* Header Kolom Checker & Setoran */}
