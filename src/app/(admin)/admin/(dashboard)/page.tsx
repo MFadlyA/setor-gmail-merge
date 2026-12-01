@@ -25,6 +25,7 @@ import {
   Eye,
   EyeOff,
   Filter,
+  Trash2,
 } from "lucide-react";
 import { StatusBadge } from "@/components/admin/ui/badge";
 import { CustomSelect } from "@/components/ui/custom-select";
@@ -356,6 +357,40 @@ export default function DashboardOverviewPage() {
       }
     } catch (err: any) {
       alert(err?.message || "Terjadi kesalahan");
+    } finally {
+      setIsUpdatingDepositId(null);
+    }
+  };
+
+  const handleDeleteDeposit = async (dep: any) => {
+    const isAcc = isAcceptedDepositStatus(dep.status);
+    const confirmMsg = isAcc
+      ? `Hapus permanen ${dep.gmail} dari database?\n\nCatatan: Setoran ini sudah berstatus Diterima — menghapus data tidak mengubah saldo user secara otomatis.`
+      : `Hapus permanen ${dep.gmail} dari database? Data kredensial & hasil cek terkait juga akan dihapus.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setIsUpdatingDepositId(dep.id);
+    try {
+      const res = await adminFetch("/api/admin/deposits", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: dep.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        toast.success(json.message || `Setoran ${dep.gmail} dihapus dari database.`);
+        if (selectedDeposit?.id === dep.id) setSelectedDeposit(null);
+        setSelectedDepositIds((prev) => {
+          const next = new Set(prev);
+          next.delete(dep.id);
+          return next;
+        });
+        await fetchStats(false, timeframe);
+      } else {
+        toast.error(json.error || "Gagal menghapus setoran Gmail.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Terjadi kesalahan saat menghapus setoran.");
     } finally {
       setIsUpdatingDepositId(null);
     }
@@ -803,9 +838,8 @@ export default function DashboardOverviewPage() {
               setActiveTab("users");
               scrollToTabs();
             }}
-            className={`bg-zinc-950/60 border rounded-xl p-3.5 sm:p-4 flex flex-col text-left transition-all min-w-0 cursor-pointer hover:border-blue-500/40 ${
-              activeTab === "users" ? "border-blue-500/40 ring-1 ring-blue-500/20" : "border-zinc-800/80"
-            }`}
+            className={`bg-zinc-950/60 border rounded-xl p-3.5 sm:p-4 flex flex-col text-left transition-all min-w-0 cursor-pointer hover:border-blue-500/40 ${activeTab === "users" ? "border-blue-500/40 ring-1 ring-blue-500/20" : "border-zinc-800/80"
+              }`}
           >
             <div className="min-h-[54px] flex flex-col justify-between gap-2 w-full">
               <div className="flex items-center justify-between text-white">
@@ -965,11 +999,10 @@ export default function DashboardOverviewPage() {
               <button
                 type="button"
                 onClick={() => jumpToDepositsFilter("accepted")}
-                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${
-                  activeTab === "deposits" && depositStatusFilter === "accepted"
-                    ? "bg-emerald-500/25 border-emerald-400 ring-1 ring-emerald-400/50"
-                    : "bg-emerald-500/10 border-emerald-500/20 hover:bg-emerald-500/20"
-                }`}
+                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${activeTab === "deposits" && depositStatusFilter === "accepted"
+                  ? "bg-emerald-500/25 border-emerald-400 ring-1 ring-emerald-400/50"
+                  : "bg-emerald-500/10 border-emerald-500/20 hover:bg-emerald-500/20"
+                  }`}
                 title="Filter tabel ke Diterima"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
@@ -981,11 +1014,10 @@ export default function DashboardOverviewPage() {
               <button
                 type="button"
                 onClick={() => jumpToDepositsFilter("pending")}
-                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${
-                  activeTab === "deposits" && depositStatusFilter === "pending"
-                    ? "bg-sky-500/25 border-sky-400 ring-1 ring-sky-400/50"
-                    : "bg-sky-500/10 border-sky-500/20 hover:bg-sky-500/20"
-                }`}
+                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${activeTab === "deposits" && depositStatusFilter === "pending"
+                  ? "bg-sky-500/25 border-sky-400 ring-1 ring-sky-400/50"
+                  : "bg-sky-500/10 border-sky-500/20 hover:bg-sky-500/20"
+                  }`}
                 title="Filter tabel ke Dicek"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
@@ -997,11 +1029,10 @@ export default function DashboardOverviewPage() {
               <button
                 type="button"
                 onClick={() => jumpToDepositsFilter("problematic")}
-                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${
-                  activeTab === "deposits" && depositStatusFilter === "problematic"
-                    ? "bg-amber-500/25 border-amber-400 ring-1 ring-amber-400/50"
-                    : "bg-amber-500/10 border-amber-500/20 hover:bg-amber-500/20"
-                }`}
+                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${activeTab === "deposits" && depositStatusFilter === "problematic"
+                  ? "bg-amber-500/25 border-amber-400 ring-1 ring-amber-400/50"
+                  : "bg-amber-500/10 border-amber-500/20 hover:bg-amber-500/20"
+                  }`}
                 title="Filter tabel ke Butuh Tindakan"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
@@ -1013,11 +1044,10 @@ export default function DashboardOverviewPage() {
               <button
                 type="button"
                 onClick={() => jumpToDepositsFilter("rejected")}
-                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${
-                  activeTab === "deposits" && depositStatusFilter === "rejected"
-                    ? "bg-rose-500/25 border-rose-400 ring-1 ring-rose-400/50"
-                    : "bg-rose-500/10 border-rose-500/20 hover:bg-rose-500/20"
-                }`}
+                className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-lg border transition-all cursor-pointer ${activeTab === "deposits" && depositStatusFilter === "rejected"
+                  ? "bg-rose-500/25 border-rose-400 ring-1 ring-rose-400/50"
+                  : "bg-rose-500/10 border-rose-500/20 hover:bg-rose-500/20"
+                  }`}
                 title="Filter tabel ke Ditolak"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
@@ -1345,9 +1375,8 @@ export default function DashboardOverviewPage() {
 
                             <div className="text-right shrink-0">
                               <span
-                                className={`text-xs font-bold font-mono ${
-                                  isCredit ? "text-emerald-400" : "text-rose-400"
-                                }`}
+                                className={`text-xs font-bold font-mono ${isCredit ? "text-emerald-400" : "text-rose-400"
+                                  }`}
                               >
                                 {isCredit ? "+" : "-"}
                                 Rp {Number(tx.amount).toLocaleString("id-ID")}
@@ -1516,11 +1545,10 @@ export default function DashboardOverviewPage() {
                     <button
                       type="button"
                       onClick={() => setShowCredentialCols((prev) => !prev)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                        showCredentialCols
-                          ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
-                          : "bg-zinc-950/80 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                      }`}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${showCredentialCols
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                        : "bg-zinc-950/80 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                        }`}
                       title="Sembunyikan/tampilkan kolom Password, Secret, dan OTP di tabel"
                     >
                       {showCredentialCols ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1552,14 +1580,14 @@ export default function DashboardOverviewPage() {
                           ? f.id === "live_pending"
                             ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
                             : f.id === "accepted"
-                            ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-                            : f.id === "pending"
-                              ? "bg-sky-500/20 text-sky-400 border border-sky-500/40"
-                              : f.id === "problematic"
-                                ? "bg-amber-500/20 text-amber-400 border border-amber-500/40"
-                                : f.id === "rejected"
-                                  ? "bg-rose-500/20 text-rose-400 border border-rose-500/40"
-                                  : "bg-sky-500/20 text-sky-400 border border-sky-500/40"
+                              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
+                              : f.id === "pending"
+                                ? "bg-sky-500/20 text-sky-400 border border-sky-500/40"
+                                : f.id === "problematic"
+                                  ? "bg-amber-500/20 text-amber-400 border border-amber-500/40"
+                                  : f.id === "rejected"
+                                    ? "bg-rose-500/20 text-rose-400 border border-rose-500/40"
+                                    : "bg-sky-500/20 text-sky-400 border border-sky-500/40"
                           : "bg-zinc-950 text-zinc-400 hover:text-zinc-200 border border-zinc-800"
                           }`}
                       >
@@ -1738,13 +1766,12 @@ export default function DashboardOverviewPage() {
                             <tr
                               key={d.id}
                               onClick={() => openDepositDetail(d)}
-                              className={`transition-colors cursor-pointer ${
-                                isSelectedRow
-                                  ? "bg-sky-500/10"
-                                  : isCheckedRow
-                                    ? "bg-emerald-500/10"
-                                    : "hover:bg-zinc-800/30"
-                              }`}
+                              className={`transition-colors cursor-pointer ${isSelectedRow
+                                ? "bg-sky-500/10"
+                                : isCheckedRow
+                                  ? "bg-emerald-500/10"
+                                  : "hover:bg-zinc-800/30"
+                                }`}
                             >
                               <td
                                 className="py-2.5 px-3 text-center"
@@ -1905,56 +1932,60 @@ export default function DashboardOverviewPage() {
 
                               {/* Aksi Verifikasi Admin */}
                               <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                {isDicek || isMasalah ? (
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => openDepositDetail(d)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 transition-colors cursor-pointer"
-                                    >
-                                      Drawer
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isUpdatingDepositId === d.id}
-                                      onClick={() => handleUpdateDeposit(d.id, "accepted")}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
-                                      title="Terima & Cairkan Saldo"
-                                    >
-                                      <Check className="w-3 h-3" />
-                                      <span>Terima</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isUpdatingDepositId === d.id}
-                                      onClick={() => openDepositDetail(d)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-600/20 hover:bg-rose-600 px-2 py-1 text-[11px] font-bold text-rose-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
-                                      title="Buka drawer untuk menolak dengan alasan"
-                                    >
-                                      <X className="w-3 h-3" />
-                                      <span>Tolak</span>
-                                    </button>
-                                    {isMasalah && (
-                                      <button
-                                        type="button"
-                                        disabled={isUpdatingDepositId === d.id}
-                                        onClick={() => handleUpdateDeposit(d.id, "pending")}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 hover:bg-sky-600 px-2 py-1 text-[11px] font-bold text-sky-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
-                                        title="Reset ke Pending"
-                                      >
-                                        <RotateCcw className="w-3 h-3" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ) : (
+                                <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => openDepositDetail(d)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 hover:bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors cursor-pointer"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 transition-colors cursor-pointer"
                                   >
                                     Drawer
                                   </button>
-                                )}
+                                  {(isDicek || isMasalah) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingDepositId === d.id}
+                                        onClick={() => handleUpdateDeposit(d.id, "accepted")}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
+                                        title="Terima & Cairkan Saldo"
+                                      >
+                                        <Check className="w-3 h-3" />
+                                        <span>Terima</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingDepositId === d.id}
+                                        onClick={() => openDepositDetail(d)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-600/20 hover:bg-rose-600 px-2 py-1 text-[11px] font-bold text-rose-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                                        title="Buka drawer untuk menolak dengan alasan"
+                                      >
+                                        <X className="w-3 h-3" />
+                                        <span>Tolak</span>
+                                      </button>
+                                      {isMasalah && (
+                                        <button
+                                          type="button"
+                                          disabled={isUpdatingDepositId === d.id}
+                                          onClick={() => handleUpdateDeposit(d.id, "pending")}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 hover:bg-sky-600 px-2 py-1 text-[11px] font-bold text-sky-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                                          title="Reset ke Pending"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingDepositId === d.id}
+                                    onClick={() => void handleDeleteDeposit(d)}
+                                    className="inline-flex items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-600 p-1.5 text-rose-400 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                                    title="Hapus email ini dari database"
+                                    aria-label={`Hapus ${d.gmail} dari database`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );

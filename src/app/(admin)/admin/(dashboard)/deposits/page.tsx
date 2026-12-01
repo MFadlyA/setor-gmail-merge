@@ -22,6 +22,7 @@ import {
   Eye,
   EyeOff,
   Filter,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/admin/ui/button";
 import { CustomSelect } from "@/components/ui/custom-select";
@@ -192,6 +193,43 @@ export default function DepositsPage() {
       }
     } catch (err: any) {
       alert(err?.message || "Terjadi kesalahan");
+    } finally {
+      setIsUpdatingDeposit(false);
+    }
+  };
+
+  const handleDeleteDeposit = async (item: NormalizedAdminDeposit) => {
+    const isAcc = isAcceptedDepositStatus(item.status);
+    const confirmMsg = isAcc
+      ? `Hapus permanen ${item.gmail} dari database?\n\nCatatan: Setoran ini sudah berstatus Diterima — menghapus data tidak mengubah saldo user secara otomatis.`
+      : `Hapus permanen ${item.gmail} dari database? Data kredensial & hasil cek terkait juga akan dihapus.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setIsUpdatingDeposit(true);
+    try {
+      const res = await adminFetch("/api/admin/deposits", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        toast.success(json.message || `Setoran ${item.gmail} dihapus dari database.`);
+        if (selectedDeposit?.id === item.id) {
+          setDrawerOpen(false);
+          setSelectedDeposit(null);
+        }
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+        await fetchDeposits(false);
+      } else {
+        toast.error(json.error || "Gagal menghapus setoran Gmail.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Terjadi kesalahan saat menghapus setoran.");
     } finally {
       setIsUpdatingDeposit(false);
     }
@@ -1010,6 +1048,16 @@ export default function DepositsPage() {
                               )}
                             </>
                           )}
+                          <button
+                            type="button"
+                            disabled={isUpdatingDeposit}
+                            onClick={() => void handleDeleteDeposit(dep)}
+                            className="inline-flex items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-600 p-1.5 text-rose-400 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                            title="Hapus email ini dari database"
+                            aria-label={`Hapus ${dep.gmail} dari database`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>

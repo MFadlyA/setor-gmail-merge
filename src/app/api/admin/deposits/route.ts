@@ -535,3 +535,104 @@ export async function PATCH(req: NextRequest) {
     );
   }
 }
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireAdminAuth(req);
+  if (!auth.authorized) return auth.response!;
+
+  try {
+    let rawId = req.nextUrl.searchParams.get("id") || "";
+    if (!rawId) {
+      const body = await req.json().catch(() => null);
+      if (body && typeof body === "object" && typeof (body as Record<string, unknown>).id === "string") {
+        rawId = String((body as Record<string, unknown>).id);
+      }
+    }
+
+    const id = sanitizeString(rawId, 100).trim();
+    if (!id || !UUID_REGEX.test(id)) {
+      return NextResponse.json(
+        { success: false, error: "ID setoran tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const { data: existing, error: fetchErr } = await supabaseAdmin
+      .from("deposits")
+      .select("id, user_id, gmail, status, amount")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, error: "Data setoran Gmail tidak ditemukan." },
+        { status: 404 }
+      );
+    }
+
+    // Delete dependent rows explicitly (in case FKs don't cascade), then delete deposit row
+    await supabaseAdmin.from("deposit_credentials").delete().eq("deposit_id", id);
+    await supabaseAdmin.from("deposit_checks").delete().eq("deposit_id", id);
+
+    const { error: delErr } = await supabaseAdmin
+      .from("deposits")
+      .delete()
+      .eq("id", id);
+
+    if (delErr) throw delErr;
+
+    await logAuditEvent({
+      event: "DEPOSIT_STATUS_CHANGE",
+      severity: "WARNING",
+      actorId: auth.user?.id,
+      actorEmail: auth.user?.email,
+      targetId: id,
+      ip: auth.clientIp,
+      country: auth.country,
+      details: {
+        action: "DELETE_DEPOSIT",
+        gmail: existing.gmail,
+        prevStatus: existing.status,
+        amount: Number(existing.amount) || 0,
+      },
+    });
+
+    await logUserActivity({
+      event: "DEPOSIT_DECIDED",
+      actorId: auth.user?.id || null,
+      actorEmail: auth.user?.email || null,
+      targetId: id,
+      targetType: "deposit",
+      ip: auth.clientIp,
+      country: auth.country,
+      details: {
+        action: "DELETE_DEPOSIT",
+        deposit_id: id,
+        user_id: existing.user_id || null,
+        gmail: existing.gmail || null,
+        prev_status: existing.status,
+        amount: Number(existing.amount) || 0,
+      },
+    });
+
+    return NextResponse.json(
+      {
+        success: true,
+        deletedId: id,
+        gmail: existing.gmail,
+        message: `Setoran ${existing.gmail} berhasil dihapus dari database.`,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+  } catch (err: any) {
+    console.error("Deposits DELETE API error:", err);
+    return NextResponse.json(
+      { success: false, error: "Gagal menghapus setoran Gmail dari database." },
+      { status: 500 }
+    );
+  }
+}
