@@ -3,21 +3,23 @@
 import * as React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { LogOut, MessageCircle } from "lucide-react";
+import { FileText, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { useUserProfile } from "@/context/user-profile-context";
-import { sanitizeExternalUrl } from "@/lib/security";
 import { clearClientSessionState } from "@/lib/supabase/session-bridge";
 
 export function TopBar() {
-  const { siteConfig } = useUserProfile();
+  const { tickets } = useUserProfile();
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
 
-  const waUrl = sanitizeExternalUrl(
-    siteConfig?.whatsapp_channel_url,
-    "https://whatsapp.com/channel/0029VbEImqX7j6gFzKU9Qy1Y",
-    ["whatsapp.com", "wa.me"]
-  );
+  const adminReplyCount = React.useMemo(() => {
+    let count = 0;
+    for (const t of tickets || []) {
+      const replies = Array.isArray(t.replies) ? t.replies : [];
+      if (replies.some((r) => r.from === "admin")) count += 1;
+    }
+    return count;
+  }, [tickets]);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -94,20 +96,20 @@ export function TopBar() {
           </div>
         </Link>
 
-        {/* Right actions: Saluran WA + Keluar Akun */}
+        {/* Right actions: Laporan + Keluar Akun */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <a
-            href={waUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-shimmer inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-white/15 bg-gradient-to-b from-white/[0.09] to-white/[0.03] px-2.5 sm:px-3.5 py-1.5 text-[0.72rem] sm:text-[0.75rem] font-bold text-zinc-100 shadow-sm transition-all hover:border-emerald-400/40 hover:text-white active:scale-95 whitespace-nowrap"
+          <Link
+            href="/laporan"
+            className="btn-shimmer inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-white/15 bg-gradient-to-b from-white/[0.09] to-white/[0.03] px-2.5 sm:px-3.5 py-1.5 text-[0.72rem] sm:text-[0.75rem] font-bold text-zinc-100 shadow-sm transition-all hover:border-sky-400/45 hover:text-white active:scale-95 whitespace-nowrap"
           >
-            <span className="relative flex size-4.5 items-center justify-center rounded-full border border-emerald-400/40 bg-emerald-500/15 text-emerald-400">
-              <MessageCircle className="size-2.5" />
-              <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="relative flex size-4.5 items-center justify-center rounded-full border border-sky-400/40 bg-sky-500/15 text-sky-400">
+              <FileText className="size-2.5" />
+              {adminReplyCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              )}
             </span>
-            <span>Saluran WA</span>
-          </a>
+            <span>Laporan</span>
+          </Link>
 
           <button
             type="button"

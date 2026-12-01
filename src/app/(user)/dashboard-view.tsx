@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   Scale,
   FileText,
-  ChevronRight,
   Send,
   Sparkles,
   Target,
@@ -23,6 +22,8 @@ import { PageShell, Reveal } from "@/components/layout/page-shell";
 import { RulesModal } from "./setor/rules-modal";
 import { TarikSaldoModal } from "./saldo/tarik-saldo-modal";
 import { RiwayatSection } from "./riwayat/riwayat-view";
+import { ProfileIdentityCard } from "@/components/user/profile-identity-card";
+import { TelegramLinkCard } from "./profil/telegram-link-card";
 import {
   quickMenuItems,
   type QuickMenuIconName,
@@ -126,6 +127,7 @@ export function DashboardView() {
     siteConfig,
     isWalletLoading,
     refreshWallet,
+    refreshHistory,
   } = useUserProfile();
 
   const adminReplyBadgeCount = React.useMemo(() => {
@@ -231,45 +233,18 @@ export function DashboardView() {
               </Card>
             </Reveal>
 
-            {/* Setor CTA */}
+            {/* Profil Akun Card (tanpa saldo akun) */}
             <Reveal delay={110}>
-              <Link
-                href="/setor"
-                className="group relative flex h-full flex-col justify-between gap-4 rounded-3xl border border-sky-400/20 bg-gradient-to-br from-[#131826]/95 via-[#121521]/95 to-[#0b0d14]/95 p-5 text-white shadow-2xl backdrop-blur-2xl transition-all duration-300 ease-out hover:border-sky-400/45 hover:shadow-[0_20px_50px_-12px_rgba(56,189,248,0.22)] active:scale-[0.995] sm:p-6 overflow-hidden"
-              >
-                {/* Top specular line */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-cyan-300/60 to-transparent"
-                />
-                {/* Ambient Sky Glow */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-16 -right-12 size-52 rounded-full bg-sky-500/20 blur-3xl transition-opacity duration-300 group-hover:opacity-100 opacity-80"
-                />
-
-                <div className="relative min-w-0 flex-1 flex flex-col justify-center">
-                  <p className="text-2xl sm:text-[1.75rem] leading-tight font-black text-white tracking-tight">
-                    Siap Setor Gmail?
-                  </p>
-                  <p className="mt-2.5 text-sm sm:text-[0.94rem] leading-relaxed text-zinc-300">
-                    Buat Gmail dan setor sekarang.
-                    <br />
-                    Proses cepat, saldo langsung masuk dan bisa ditarik.
-                  </p>
-                </div>
-
-                <span className="btn-shimmer relative flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-3 text-[0.86rem] font-extrabold text-white shadow-lg shadow-sky-500/35 transition-all duration-300 group-hover:from-sky-300 group-hover:to-blue-500">
-                  <span>Mulai Setor Sekarang</span>
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/20 transition-transform duration-300 ease-out group-hover:translate-x-1">
-                    <ChevronRight className="size-4" aria-hidden="true" />
-                  </span>
-                </span>
-              </Link>
+              <ProfileIdentityCard />
             </Reveal>
           </div>
 
-          {/* Ringkasan Status & Riwayat Setoran (digabung ke Beranda sebelum Menu Cepat) */}
+          {/* Notifikasi Telegram */}
+          <Reveal delay={130}>
+            <TelegramLinkCard />
+          </Reveal>
+
+          {/* Ringkasan Setor & Riwayat Transaksi (digabung ke Beranda sebelum Menu Cepat) */}
           <div className="mt-5">
             <RiwayatSection />
           </div>
@@ -440,7 +415,10 @@ export function DashboardView() {
       <TarikSaldoModal
         open={tarikModalOpen}
         onClose={() => setTarikModalOpen(false)}
-        onSuccess={refreshWallet}
+        onSuccess={() => {
+          refreshWallet();
+          refreshHistory();
+        }}
         balance={wallet.balance}
         minimum={minWithdrawal}
       />
