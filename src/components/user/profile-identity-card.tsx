@@ -78,46 +78,46 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
       />
 
       <div className="relative flex h-full flex-col justify-between gap-4 p-5 sm:p-6">
-        {/* Identitas User */}
-        <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+        {/* Identitas User: Kiri Avatar + Nama, Kanan Atas Email + Tanggal Gabung */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 min-w-0">
           {isLoading ? (
-            <>
+            <div className="flex items-center gap-3.5 w-full">
               <Skeleton className="size-14 sm:size-15 rounded-full shrink-0" />
               <div className="space-y-2 flex-1">
                 <Skeleton className="h-5 w-36 rounded-lg" />
                 <Skeleton className="h-3.5 w-44 rounded-md" />
               </div>
-            </>
+            </div>
           ) : (
             <>
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                title="Klik untuk ganti foto profil"
-                className="relative flex size-14 sm:size-15 shrink-0 items-center justify-center rounded-full border-2 border-sky-400/30 bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/25 ring-3 ring-sky-500/20 cursor-pointer transition-transform hover:scale-105 active:scale-95"
-              >
-                {avatarImage ? (
-                  <img
-                    src={avatarImage}
-                    alt={userProfile.name}
-                    className="size-full rounded-full object-cover"
-                  />
-                ) : (
-                  <span className="text-lg sm:text-xl font-black tracking-tight text-white select-none">
-                    {firstLetter}
-                  </span>
-                )}
-                <div className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full border-2 border-[#121217] bg-gradient-to-r from-sky-400 to-blue-600 text-white shadow-xs">
-                  <Camera className="size-2.5" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Klik untuk ganti foto profil"
+                  className="relative flex size-14 sm:size-15 shrink-0 items-center justify-center rounded-full border-2 border-sky-400/30 bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/25 ring-3 ring-sky-500/20 cursor-pointer transition-transform hover:scale-105 active:scale-95"
+                >
+                  {avatarImage ? (
+                    <img
+                      src={avatarImage}
+                      alt={userProfile.name}
+                      className="size-full rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-lg sm:text-xl font-black tracking-tight text-white select-none">
+                      {firstLetter}
+                    </span>
+                  )}
+                  <div className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full border-2 border-[#121217] bg-gradient-to-r from-sky-400 to-blue-600 text-white shadow-xs">
+                    <Camera className="size-2.5" />
+                  </div>
                 </div>
-              </div>
 
-              <div className="min-w-0 space-y-1 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="min-w-0 space-y-1">
                   <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
                     {userProfile.name}
                   </h2>
                   {userProfile.role?.toLowerCase() === "admin" && (
-                    <>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
                         <ShieldCheck className="size-3" />
                         Admin
@@ -128,26 +128,27 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
                       >
                         Dashboard Admin &rarr;
                       </a>
-                    </>
+                    </div>
                   )}
                 </div>
+              </div>
 
-                <div className="flex flex-col gap-0.5 text-xs text-zinc-400">
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <Mail className="size-3.5 text-sky-400 shrink-0" />
-                    <span className="truncate text-zinc-200 font-medium">{userProfile.email}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0">
-                    <Calendar className="size-3.5 text-sky-400 shrink-0" />
-                    <span>Gabung {userProfile.joinedAt || "-"}</span>
-                  </span>
-                </div>
+              {/* Kanan Atas: Email & Tanggal Gabung */}
+              <div className="flex flex-col sm:items-end gap-1 text-[11px] sm:text-xs text-zinc-400 min-w-0 sm:max-w-[52%] sm:text-right">
+                <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                  <Mail className="size-3.5 text-sky-400 shrink-0" />
+                  <span className="truncate text-zinc-200 font-medium">{userProfile.email}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <Calendar className="size-3.5 text-sky-400 shrink-0" />
+                  <span>Gabung {userProfile.joinedAt || "-"}</span>
+                </span>
               </div>
             </>
           )}
         </div>
 
-        {/* Notifikasi Telegram Ringkas */}
+        {/* Notifikasi Telegram Ringkas (tanpa kotak dalam) */}
         <TelegramLinkCard compact />
       </div>
     </Card>

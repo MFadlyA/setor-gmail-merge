@@ -107,11 +107,6 @@ export function StatusSummaryCardItem({
           <span className={`text-2xl sm:text-3xl font-black tracking-tight tabular-nums ${theme.value}`}>
             {item.value}
           </span>
-          {active && (
-            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white">
-              Aktif
-            </span>
-          )}
         </div>
       </div>
     </>

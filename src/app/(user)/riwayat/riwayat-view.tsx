@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import {
   CalendarDays,
   Mail,
@@ -356,11 +355,11 @@ export function RiwayatSection() {
 
   return (
     <div id="riwayat-setoran" className="w-full space-y-5">
-      {/* Header + Tab Switcher: Ringkasan Setor & Riwayat Transaksi */}
+      {/* Header + Tab Switcher: Setoran & Transaksi */}
       <Reveal delay={140}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeading
-            title={activeSectionTab === "setor" ? "Ringkasan Setor" : "Riwayat Transaksi"}
+            title={activeSectionTab === "setor" ? "Riwayat Setoran" : "Riwayat Transaksi"}
             icon={
               activeSectionTab === "setor" ? (
                 <ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />
@@ -372,7 +371,7 @@ export function RiwayatSection() {
 
           <div
             role="tablist"
-            aria-label="Pilih Ringkasan Setor atau Riwayat Transaksi"
+            aria-label="Pilih Setoran atau Transaksi"
             className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/50 p-1"
           >
             <button
@@ -381,13 +380,13 @@ export function RiwayatSection() {
               aria-selected={activeSectionTab === "setor"}
               onClick={() => setActiveSectionTab("setor")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
                 activeSectionTab === "setor"
                   ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-sm shadow-sky-500/30"
                   : "text-zinc-400 hover:text-white"
               )}
             >
-              <span>Ringkasan Setor</span>
+              <span>Setoran</span>
             </button>
             <button
               type="button"
@@ -395,13 +394,13 @@ export function RiwayatSection() {
               aria-selected={activeSectionTab === "transaksi"}
               onClick={() => setActiveSectionTab("transaksi")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
                 activeSectionTab === "transaksi"
                   ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-sm shadow-sky-500/30"
                   : "text-zinc-400 hover:text-white"
               )}
             >
-              <span>Riwayat Transaksi</span>
+              <span>Transaksi</span>
               {txCount > 0 && (
                 <span
                   className={cn(
@@ -420,30 +419,32 @@ export function RiwayatSection() {
 
         {activeSectionTab === "setor" && (
           <>
-            {/* Filter Rentang Waktu (Hari ini, 7 Hari, 30 Hari, Semua) */}
+            {/* Filter Rentang Waktu (Hari ini, 7 Hari, Semua) */}
             <div className="mt-3.5 mb-3.5 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5 shadow-card md:gap-3 md:p-2">
               <span className="flex shrink-0 items-center gap-1.5 pl-2 pr-1 text-[0.72rem] font-semibold text-zinc-400">
                 <CalendarDays className="size-3.5" aria-hidden="true" />
               </span>
-              {timeRanges.map((option) => {
-                const isActive = range === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setRange(option.value)}
-                    aria-pressed={isActive}
-                    className={cn(
-                      "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
-                      isActive
-                        ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
-                        : "text-zinc-400 hover:bg-white/5 hover:text-white",
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+              {timeRanges
+                .filter((option) => option.value !== "30d")
+                .map((option) => {
+                  const isActive = range === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setRange(option.value)}
+                      aria-pressed={isActive}
+                      className={cn(
+                        "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
+                        isActive
+                          ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
+                          : "text-zinc-400 hover:bg-white/5 hover:text-white",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
             </div>
 
             <StatusSummaryGrid
@@ -502,8 +503,8 @@ export function RiwayatSection() {
                       </button>
                     )}
                   </div>
-                  <span className="text-[0.72rem] text-zinc-400">
-                    {filtered.length} data · {range === "today" ? "Hari ini" : range === "7d" ? "7 Hari" : range === "30d" ? "30 Hari" : "Semua"}
+                  <span className="text-[0.72rem] text-zinc-400 tabular-nums">
+                    {filtered.length} Gmail
                   </span>
                 </div>
                 <div className="divide-y divide-white/10">
@@ -522,23 +523,15 @@ export function RiwayatSection() {
                     : "Belum ada setoran pada periode ini."
                 }
                 action={
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {statusFilter !== "semua" && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter("semua")}
-                        className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
-                      >
-                        Tampilkan Semua Status
-                      </button>
-                    )}
-                    <Link
-                      href="/setor"
-                      className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-sky-500/25 hover:from-sky-300 hover:to-blue-500 transition-all active:scale-95"
+                  statusFilter !== "semua" ? (
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter("semua")}
+                      className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
                     >
-                      Setor Sekarang
-                    </Link>
-                  </div>
+                      Tampilkan Semua Status
+                    </button>
+                  ) : undefined
                 }
               />
             )}

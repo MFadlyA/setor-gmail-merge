@@ -164,7 +164,7 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
 
   if (compact) {
     return (
-      <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Send className="size-3.5 text-[#229ED9] shrink-0" aria-hidden="true" />
@@ -191,7 +191,7 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
           ) : null}
         </div>
 
-        <div className="mt-2.5">
+        <div>
           {isLoading ? (
             <Skeleton className="h-9 w-full rounded-xl" />
           ) : !available ? (
@@ -230,7 +230,7 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
                 }
                 placeholder="Kode dari bot (Start)"
                 aria-label="Kode penghubung Telegram"
-                className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-mono tracking-wider text-white placeholder:text-zinc-500 placeholder:tracking-normal placeholder:font-sans focus:border-sky-500/60 focus:outline-none"
+                className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs font-mono tracking-wider text-white placeholder:text-zinc-500 placeholder:tracking-normal placeholder:font-sans focus:border-sky-500/60 focus:outline-none"
               />
               <button
                 type="submit"
