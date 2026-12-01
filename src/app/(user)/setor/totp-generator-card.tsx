@@ -212,6 +212,7 @@ interface TotpGeneratorCardProps {
   candidateEmails: string[];
   accounts: TotpAccount[];
   onAddAccount: (account: TotpAccount) => void;
+  embedded?: boolean;
 }
 
 export function TotpGeneratorCard({
@@ -219,6 +220,7 @@ export function TotpGeneratorCard({
   candidateEmails,
   accounts,
   onAddAccount,
+  embedded = false,
 }: TotpGeneratorCardProps) {
   const [selectedEmail, setSelectedEmail] = React.useState("");
   const [manualEmailInput, setManualEmailInput] = React.useState("");
@@ -254,8 +256,8 @@ export function TotpGeneratorCard({
   // Tampilkan hanya akun 2FA yang relevan (atau semua milik user saat ini)
   const visibleAccounts = accounts;
 
-  const handleAdd = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAdd = (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
 
     let targetEmail = "";
     if (useManualOldInput) {
@@ -319,7 +321,13 @@ export function TotpGeneratorCard({
   };
 
   return (
-    <div className="relative z-30 rounded-3xl border border-white/10 bg-[#11131c]/90 p-4 sm:p-5 shadow-2xl backdrop-blur-2xl overflow-visible">
+    <div
+      className={
+        embedded
+          ? "relative z-30 overflow-visible"
+          : "relative z-30 rounded-3xl border border-white/10 bg-[#11131c]/90 p-4 sm:p-5 shadow-2xl backdrop-blur-2xl overflow-visible"
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
         <div className="flex items-center gap-2.5">
           <span className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30">
@@ -358,7 +366,16 @@ export function TotpGeneratorCard({
           Generate Gmail di atas terlebih dahulu untuk mengisi Secret Key 2FA (1 Gmail = 1 2FA).
         </div>
       ) : !isAllCandidatesFilled ? (
-        <form onSubmit={handleAdd} className="mt-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+        <div
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              handleAdd();
+            }
+          }}
+          className="mt-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+        >
           <div className="sm:col-span-5">
             {useManualOldInput ? (
               <div className="relative">
@@ -392,13 +409,14 @@ export function TotpGeneratorCard({
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={() => handleAdd()}
             className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md shadow-indigo-500/25 transition-all active:scale-[0.99] cursor-pointer"
           >
             <Plus className="size-4" />
             <span>2FA</span>
           </button>
-        </form>
+        </div>
       ) : null}
 
       {visibleAccounts.length > 0 && (

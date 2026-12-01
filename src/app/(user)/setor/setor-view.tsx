@@ -1646,21 +1646,9 @@ export function SetorView() {
           </div>
         </Reveal>
 
-        {/* 2.5. Winter 2FA - TOTP Generator (Wajib untuk Email Baru & Email Lama) */}
-        <Reveal delay={50} className="relative z-30">
-          <div id="step-totp-2fa" className="scroll-mt-20">
-            <TotpGeneratorCard
-              mode={depositMode}
-              candidateEmails={totpCandidateEmails}
-              accounts={totpAccounts}
-              onAddAccount={handleAddTotpAccount}
-            />
-          </div>
-        </Reveal>
-
-        {/* 3. Form Kolom Setoran dengan Checker Terintegrasi */}
-        <Reveal delay={60}>
-          <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl">
+        {/* 3. Form Kolom Setoran dengan Checker & Winter 2FA Terintegrasi */}
+        <Reveal delay={60} className="relative z-30">
+          <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl overflow-visible">
             {/* Header Kolom Checker & Setoran */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
@@ -2036,6 +2024,17 @@ export function SetorView() {
                 )}
               </div>
             )}
+
+            {/* Winter 2FA - TOTP di dalam Kolom Setoran (di bawah Kolom Checker) */}
+            <div id="step-totp-2fa" className="scroll-mt-20 mt-4 pt-4 border-t border-white/10">
+              <TotpGeneratorCard
+                embedded
+                mode={depositMode}
+                candidateEmails={totpCandidateEmails}
+                accounts={totpAccounts}
+                onAddAccount={handleAddTotpAccount}
+              />
+            </div>
 
             {/* Bottom Row under Textarea */}
             <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-white/10">
