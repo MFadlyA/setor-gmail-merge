@@ -12,7 +12,6 @@ import {
   Trash2,
   ShieldCheck,
   RefreshCw,
-  ClipboardPaste,
   Clock,
   CheckCircle2,
   ChevronDown,
@@ -23,6 +22,7 @@ import {
   PlayCircle,
 } from "lucide-react";
 import { PageShell, Reveal } from "@/components/layout/page-shell";
+import { Modal, ModalCloseButton } from "@/components/ui/modal";
 import { defaultPassword } from "@/lib/mock-data";
 import { TotpGeneratorCard } from "./totp-generator-card";
 import { SeekableVideoPlayer } from "./seekable-video-player";
@@ -171,7 +171,7 @@ export function SetorView() {
   const activePassword = siteConfig?.default_password || defaultPassword;
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [copiedPassword, setCopiedPassword] = React.useState(false);
-  const [showRulesDetail, setShowRulesDetail] = React.useState(false);
+  const [showRulesModal, setShowRulesModal] = React.useState(false);
   const [showVideoTutorial, setShowVideoTutorial] = React.useState(false);
 
   // Generator State
@@ -367,19 +367,6 @@ export function SetorView() {
     } catch {
       toast.error("Gagal menyalin password");
     }
-  };
-
-  const handlePasteGenerated = () => {
-    const list = generatedList.length > 0 ? generatedList : getStoredGeneratedGmails();
-    if (list.length === 0) {
-      toast.info("Belum ada Gmail yang digenerate di atas.");
-      return;
-    }
-    const capped = list.slice(0, 10);
-    setEmails(capped.join("\n"));
-    setHasCheckedSetoran(false);
-    setSetoranCheckResults([]);
-    toast.success(`${capped.length} Gmail berhasil ditempel ke kolom checker!`);
   };
 
   const handleClearEmails = () => {
@@ -1103,106 +1090,30 @@ export function SetorView() {
               </div>
             )}
 
-            {/* Bagian 1: Rules Setoran Compact */}
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex size-6.5 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/25">
-                    <ScrollText className="size-3.5" />
-                  </span>
-                  <h3 className="text-xs sm:text-sm font-extrabold text-white tracking-tight">
+            {/* Bagian 1: Rules Setoran Gmail (disembunyikan dalam tombol klik -> popup lengkap) */}
+            <button
+              type="button"
+              onClick={() => setShowRulesModal(true)}
+              aria-haspopup="dialog"
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-left transition-all hover:border-sky-400/35 hover:bg-white/[0.04] active:scale-[0.995] cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/25">
+                  <ScrollText className="size-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-white tracking-tight leading-tight">
                     Rules Setoran Gmail
                   </h3>
+                  <p className="text-[0.68rem] text-zinc-400 truncate mt-0.5">
+                    Klik untuk membaca syarat &amp; ketentuan lengkap sebelum setor
+                  </p>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowRulesDetail(!showRulesDetail)}
-                  className="inline-flex items-center gap-1 text-[0.7rem] font-bold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer py-1 px-2 rounded-lg hover:bg-sky-500/10"
-                >
-                  <span>{showRulesDetail ? "Tutup Detail" : "Detail Aturan"}</span>
-                  <ChevronDown className={cn("size-3 transition-transform duration-200", showRulesDetail && "rotate-180")} />
-                </button>
               </div>
-
-              {/* Compact 2x2 Rule Cards — rincian langsung masuk ke kotak masing-masing saat Detail Aturan dibuka */}
-              {(() => {
-                const detailTexts =
-                  siteConfig?.rules_detail_text && siteConfig.rules_detail_text.length > 0
-                    ? siteConfig.rules_detail_text
-                    : [
-                      "Akun harus baru dibuat secara manual dan belum pernah didaftarkan ke platform/jasa lain.",
-                      "Huruf dan angka pada Gmail wajib sama persis dengan hasil yang di-generate.",
-                      "Atur tanggal dan tahun kelahiran akun Gmail di Google agar umur akun minimal 18 tahun (contoh: tahun 2000–2005).",
-                      "Akun dilarang menautkan nomor HP pemulihan atau email pemulihan agar peninjauan oleh admin lancar tanpa kendala OTP.",
-                    ];
-
-                const ruleItems = [
-                  {
-                    icon: Sparkles,
-                    iconColor: "text-emerald-400",
-                    title:
-                      depositMode === "fresh"
-                        ? siteConfig?.rule_status || "Wajib Fresh (baru dibuat)"
-                        : "Email Lama (sudah terdaftar)",
-                    detail:
-                      depositMode === "fresh"
-                        ? detailTexts[0]
-                        : "Akun Gmail lama yang sudah aktif terdaftar di Google dan masih bisa diakses dengan password yang dimasukkan.",
-                  },
-                  {
-                    icon: CheckCircle2,
-                    iconColor: "text-sky-400",
-                    title:
-                      depositMode === "fresh"
-                        ? siteConfig?.rule_nama || "Wajib sama persis hasil generate"
-                        : "Bebas (tidak perlu generate)",
-                    detail:
-                      depositMode === "fresh"
-                        ? detailTexts[1]
-                        : "Nama email bebas, tidak perlu menggunakan generator. Pastikan alamat @gmail.com ditulis dengan benar.",
-                  },
-                  {
-                    icon: Calendar,
-                    iconColor: "text-amber-400",
-                    title: (siteConfig?.rule_usia || "Lahir 21+ tahun").replace(/18\+/g, "21+"),
-                    detail: detailTexts[2],
-                  },
-                  {
-                    icon: ShieldAlert,
-                    iconColor: "text-rose-400",
-                    title: siteConfig?.rule_keamanan || "Tanpa No HP / Email Pemulihan",
-                    detail: detailTexts[3],
-                  },
-                ];
-
-                return (
-                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {ruleItems.map((rule, idx) => {
-                      const RuleIcon = rule.icon;
-                      return (
-                        <div
-                          key={idx}
-                          className="rounded-xl border border-white/10 bg-black/40 px-3 py-2 transition-all"
-                        >
-                          <div className="flex items-center gap-2">
-                            <RuleIcon className={cn("size-3.5 shrink-0", rule.iconColor)} />
-                            <span className="text-[0.73rem] font-semibold text-zinc-200 truncate">
-                              {rule.title}
-                            </span>
-                          </div>
-                          {showRulesDetail && rule.detail && (
-                            <p className="mt-1.5 pl-5.5 text-[0.7rem] leading-relaxed text-zinc-400 animate-fade-down">
-                              {rule.detail}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
+              <span className="shrink-0 rounded-full border border-sky-400/35 bg-sky-500/15 px-3 py-1 text-[0.7rem] font-bold text-sky-300">
+                Lihat Rules
+              </span>
+            </button>
 
             {/* Bagian 2: Generate Gmail (Hanya untuk mode Buat Email Baru) */}
             {depositMode === "fresh" && (
@@ -1360,11 +1271,6 @@ export function SetorView() {
                       )}
                     </div>
                   </div>
-
-                  {/* Peringatan satu baris soal password generate yang sama */}
-                  <p className="mt-2 text-[0.68rem] text-amber-300/90 leading-snug">
-                    ⚠️ Jangan bagikan password ini ke siapa pun. Untuk memakai password berbeda per akun, gunakan tab <strong>Setor Email Lama</strong>.
-                  </p>
 
                   {/* Generated Gmail Box */}
                   <div className="mt-3">
@@ -1560,7 +1466,7 @@ export function SetorView() {
                   </h3>
                   <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
                     {showVideoTutorial
-                      ? "Klik chapter di bawah video atau geser durasi ke detik yang dibutuhkan."
+                      ? "Geser garis durasi untuk melompat ke detik yang dibutuhkan."
                       : "Panduan singkat 1:30 cara pasang 2FA & ambil Secret Key."}
                   </p>
                 </div>
@@ -1633,19 +1539,6 @@ export function SetorView() {
               </div>
 
               <div className="flex items-center gap-2">
-                {/* Tombol Paste Hasil Generate */}
-                {depositMode === "fresh" && generatedList.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handlePasteGenerated}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-1.5 text-xs font-bold text-sky-200 shadow-2xs transition-all active:scale-95 cursor-pointer"
-                    title="Tempel Gmail hasil generate ke kolom checker"
-                  >
-                    <ClipboardPaste className="size-3.5 text-sky-300" />
-                    <span>Paste Hasil Generate ({generatedList.length})</span>
-                  </button>
-                )}
-
                 {emails.trim().length > 0 && (
                   <button
                     type="button"
@@ -1704,11 +1597,7 @@ export function SetorView() {
               value={emails}
               onChange={handleTextareaChange}
               onKeyDown={handleTextareaKeyDown}
-              placeholder={
-                depositMode === "fresh" && generatedList.length > 0
-                  ? "Kolom masih kosong — klik tombol 'Paste Hasil Generate' di kanan atas untuk menempel otomatis..."
-                  : "Tempel alamat @gmail.com di sini (1 baris 1 email, maks. 10)..."
-              }
+              placeholder="Tempel alamat @gmail.com di sini (1 baris 1 email, maks. 10)..."
               spellCheck={false}
               autoCapitalize="none"
               autoCorrect="off"
@@ -1877,18 +1766,6 @@ export function SetorView() {
                       Terdeteksi: <strong className="font-bold text-white">{totalLines}</strong> baris diketik ·{" "}
                       <strong className="font-bold text-sky-300">{validCount}</strong> Gmail valid
                     </>
-                  ) : totalLines === 0 && generatedList.length > 0 ? (
-                    <>
-                      Kolom masih kosong (<strong className="text-zinc-200">0 baris</strong>) — klik{" "}
-                      <button
-                        type="button"
-                        onClick={handlePasteGenerated}
-                        className="font-bold text-sky-400 hover:text-sky-300 underline cursor-pointer"
-                      >
-                        Paste Hasil Generate ({generatedList.length})
-                      </button>{" "}
-                      untuk mengisi otomatis
-                    </>
                   ) : (
                     <>
                       Terdeteksi: <strong className="font-bold text-white">{totalLines}</strong> baris diketik (
@@ -2025,6 +1902,124 @@ export function SetorView() {
         </Reveal>
       </div>
       <div className="pb-28 sm:pb-16" aria-hidden="true" />
+
+      {/* Popup Rules Setoran Gmail (judul + detail aturan digabung langsung) */}
+      <Modal
+        open={showRulesModal}
+        onClose={() => setShowRulesModal(false)}
+        labelledBy="setor-rules-popup-title"
+      >
+        <div className="relative p-5 sm:p-6 text-white bg-[#10121a]">
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/10">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 border border-sky-400/30">
+                <ScrollText className="size-4.5" />
+              </span>
+              <div>
+                <h3
+                  id="setor-rules-popup-title"
+                  className="text-base sm:text-lg font-extrabold text-white tracking-tight"
+                >
+                  Rules Setoran Gmail
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  {depositMode === "fresh"
+                    ? "Aturan untuk kategori Buat Email Baru (Gmail Fresh)"
+                    : "Aturan untuk kategori Setor Email Lama"}
+                </p>
+              </div>
+            </div>
+            <ModalCloseButton onClick={() => setShowRulesModal(false)} />
+          </div>
+
+          {(() => {
+            const detailTexts =
+              siteConfig?.rules_detail_text && siteConfig.rules_detail_text.length > 0
+                ? siteConfig.rules_detail_text
+                : [
+                    "Akun harus baru dibuat secara manual dan belum pernah didaftarkan ke platform/jasa lain.",
+                    "Huruf dan angka pada Gmail wajib sama persis dengan hasil yang di-generate.",
+                    "Atur tanggal dan tahun kelahiran akun Gmail di Google agar umur akun minimal 21 tahun (contoh: tahun 2000–2004).",
+                    "Akun dilarang menautkan nomor HP pemulihan atau email pemulihan agar peninjauan oleh admin lancar tanpa kendala OTP.",
+                  ];
+
+            const ruleItems = [
+              {
+                icon: Sparkles,
+                iconColor: "text-emerald-400",
+                title:
+                  depositMode === "fresh"
+                    ? siteConfig?.rule_status || "Wajib Fresh (baru dibuat)"
+                    : "Email Lama (sudah terdaftar)",
+                detail:
+                  depositMode === "fresh"
+                    ? detailTexts[0]
+                    : "Akun Gmail lama yang sudah aktif terdaftar di Google dan masih bisa diakses dengan password yang dimasukkan.",
+              },
+              {
+                icon: CheckCircle2,
+                iconColor: "text-sky-400",
+                title:
+                  depositMode === "fresh"
+                    ? siteConfig?.rule_nama || "Wajib sama persis hasil generate"
+                    : "Bebas (tidak perlu generate)",
+                detail:
+                  depositMode === "fresh"
+                    ? detailTexts[1]
+                    : "Nama email bebas, tidak perlu menggunakan generator. Pastikan alamat @gmail.com ditulis dengan benar.",
+              },
+              {
+                icon: Calendar,
+                iconColor: "text-amber-400",
+                title: (siteConfig?.rule_usia || "Lahir 21+ tahun").replace(/18\+/g, "21+"),
+                detail: detailTexts[2],
+              },
+              {
+                icon: ShieldAlert,
+                iconColor: "text-rose-400",
+                title: siteConfig?.rule_keamanan || "Tanpa No HP / Email Pemulihan",
+                detail: detailTexts[3],
+              },
+            ];
+
+            return (
+              <div className="mt-4 space-y-2.5">
+                {ruleItems.map((rule, idx) => {
+                  const RuleIcon = rule.icon;
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-white/10 bg-black/40 p-3.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <RuleIcon className={cn("size-4 shrink-0", rule.iconColor)} />
+                        <span className="text-xs sm:text-[0.82rem] font-bold text-white">
+                          {rule.title}
+                        </span>
+                      </div>
+                      {rule.detail && (
+                        <p className="mt-1.5 pl-6 text-xs leading-relaxed text-zinc-300">
+                          {rule.detail}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={() => setShowRulesModal(false)}
+              className="w-full rounded-2xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 py-2.5 text-sm font-extrabold text-white shadow-lg shadow-sky-500/25 transition-all active:scale-[0.99] cursor-pointer"
+            >
+              Saya Mengerti
+            </button>
+          </div>
+        </div>
+      </Modal>
     </PageShell>
   );
 }
