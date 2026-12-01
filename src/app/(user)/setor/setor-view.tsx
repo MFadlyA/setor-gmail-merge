@@ -35,7 +35,7 @@ import {
 import { getCurrentAuthUser, insertUserDeposits } from "@/lib/supabase";
 import { secureRandomInt, isValidStrictGmail } from "@/lib/security";
 import { useUserProfile } from "@/context/user-profile-context";
-import { type TotpAccount, isValidBase32Secret, normalizeSecret } from "@/lib/totp";
+import { type TotpAccount, isValidBase32Secret } from "@/lib/totp";
 import type { PublicActiveEmailRequest } from "@/lib/email-requests";
 
 const TOTP_STORAGE_KEY = "setorgmail_totp_accounts_v2";
@@ -80,7 +80,6 @@ interface OldEmailRow {
   id: string;
   email: string;
   password: string;
-  secretKey: string;
 }
 
 function createEmptyOldEmailRow(seed?: number): OldEmailRow {
@@ -88,7 +87,6 @@ function createEmptyOldEmailRow(seed?: number): OldEmailRow {
     id: `old-row-${seed ?? Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     email: "",
     password: "",
-    secretKey: "",
   };
 }
 
@@ -180,7 +178,7 @@ export function SetorView() {
   const router = useRouter();
   const [emails, setEmails] = React.useState("");
   const [oldEmailRows, setOldEmailRows] = React.useState<OldEmailRow[]>(() => [
-    { id: "old-row-1", email: "", password: "", secretKey: "" },
+    { id: "old-row-1", email: "", password: "" },
   ]);
   const [depositMode, setDepositMode] = React.useState<"fresh" | "old">("fresh");
   const { deposits, refreshDeposits, refreshWallet, siteConfig } = useUserProfile();
@@ -243,20 +241,6 @@ export function SetorView() {
     return map;
   }, [oldEmailRows]);
 
-  const effectiveTotpByEmail = React.useMemo(() => {
-    const map = new Map<string, string>(totpByEmail);
-    if (depositMode === "old") {
-      oldEmailRows.forEach((row) => {
-        const lower = row.email.trim().toLowerCase();
-        const norm = normalizeSecret(row.secretKey);
-        if (lower && norm && isValidBase32Secret(norm)) {
-          map.set(lower, norm);
-        }
-      });
-    }
-    return map;
-  }, [totpByEmail, depositMode, oldEmailRows]);
-
   const handleAddOldEmailRow = () => {
     if (oldEmailRows.length >= 10) {
       toast.warning("Maksimal 10 Gmail per setoran", {
@@ -270,7 +254,7 @@ export function SetorView() {
 
   const handleUpdateOldEmailRow = (
     rowId: string,
-    field: "email" | "password" | "secretKey",
+    field: "email" | "password",
     value: string
   ) => {
     setOldEmailRows((prev) =>
@@ -284,7 +268,7 @@ export function SetorView() {
   const handleRemoveOldEmailRow = (rowId: string) => {
     setOldEmailRows((prev) => {
       if (prev.length <= 1) {
-        return [{ id: prev[0]?.id || "old-row-1", email: "", password: "", secretKey: "" }];
+        return [{ id: prev[0]?.id || "old-row-1", email: "", password: "" }];
       }
       return prev.filter((row) => row.id !== rowId);
     });
@@ -446,7 +430,7 @@ export function SetorView() {
 
   const handleClearEmails = () => {
     if (depositMode === "old") {
-      setOldEmailRows([{ id: "old-row-1", email: "", password: "", secretKey: "" }]);
+      setOldEmailRows([{ id: "old-row-1", email: "", password: "" }]);
     } else {
       setEmails("");
     }
@@ -812,12 +796,12 @@ export function SetorView() {
   }, [setoranCheckResults]);
 
   const liveMissing2faCount = React.useMemo(() => {
-    return liveCheckedResults.filter((r) => !effectiveTotpByEmail.has(r.email.toLowerCase())).length;
-  }, [liveCheckedResults, effectiveTotpByEmail]);
+    return liveCheckedResults.filter((r) => !totpByEmail.has(r.email.toLowerCase())).length;
+  }, [liveCheckedResults, totpByEmail]);
 
   const liveResults = React.useMemo(() => {
-    return liveCheckedResults.filter((r) => effectiveTotpByEmail.has(r.email.toLowerCase()));
-  }, [liveCheckedResults, effectiveTotpByEmail]);
+    return liveCheckedResults.filter((r) => totpByEmail.has(r.email.toLowerCase()));
+  }, [liveCheckedResults, totpByEmail]);
 
   // Daftar email kandidat untuk dropdown Winter 2FA:
   // - Mode Buat Email Baru: daftar email hasil generate
@@ -862,17 +846,9 @@ export function SetorView() {
     if (now - lastHoverToastTime.current > 3000) {
       lastHoverToastTime.current = now;
       if (hasCheckedSetoran && rawLiveCount > 0 && liveMissing2faCount > 0 && liveCount === 0) {
-        toast.error(
-          depositMode === "old"
-            ? "Wajib isi Secret Key 2FA terlebih dahulu!"
-            : "Wajib masukkan 2FA di kolom Winter 2FA dulu!",
-          {
-            description:
-              depositMode === "old"
-                ? "Email sudah LIVE, silakan isi kolom Secret Key 2FA di samping email & password sebelum setor."
-                : "Email sudah LIVE, silakan masukkan Secret Key 2FA pada kolom Winter 2FA - TOTP terlebih dahulu sebelum setor.",
-          }
-        );
+        toast.error("Wajib masukkan 2FA di kolom Winter 2FA dulu!", {
+          description: "Email sudah LIVE, silakan masukkan Secret Key 2FA pada kolom Winter 2FA - TOTP di bawah sebelum setor.",
+        });
         return;
       }
       toast.error("Tidak ada email live untuk disetor", {
@@ -908,17 +884,9 @@ export function SetorView() {
       return;
     }
     if (rawLiveCount > 0 && liveCount === 0 && liveMissing2faCount > 0) {
-      toast.error(
-        depositMode === "old"
-          ? "Wajib isi Secret Key 2FA terlebih dahulu!"
-          : "Wajib masukkan 2FA di Winter 2FA terlebih dahulu!",
-        {
-          description:
-            depositMode === "old"
-              ? "Isi kolom Secret Key 2FA yang valid (Base32) untuk setiap email LIVE sebelum setor."
-              : "Masukkan Secret Key 2FA untuk email LIVE di kolom Winter 2FA - TOTP baru bisa setor.",
-        }
-      );
+      toast.error("Wajib masukkan 2FA di Winter 2FA terlebih dahulu!", {
+        description: "Masukkan Secret Key 2FA untuk email LIVE di kolom Winter 2FA - TOTP di bawah baru bisa setor.",
+      });
       return;
     }
     if (liveCount === 0) {
@@ -939,7 +907,7 @@ export function SetorView() {
       return {
         email: lower,
         password: resolvedPw,
-        totp_secret: effectiveTotpByEmail.get(lower),
+        totp_secret: totpByEmail.get(lower),
       };
     });
 
@@ -1018,7 +986,7 @@ export function SetorView() {
             );
             return remaining.length > 0
               ? remaining
-              : [{ id: "old-row-1", email: "", password: "", secretKey: "" }];
+              : [{ id: "old-row-1", email: "", password: "" }];
           });
         } else {
           const remainingLines = emails
@@ -1619,9 +1587,7 @@ export function SetorView() {
               <div className="flex items-center gap-2">
                 {(depositMode === "old"
                   ? oldEmailRows.length > 1 ||
-                    oldEmailRows.some(
-                      (r) => r.email.trim() || r.password.trim() || r.secretKey.trim()
-                    )
+                    oldEmailRows.some((r) => r.email.trim() || r.password.trim())
                   : emails.trim().length > 0) && (
                   <button
                     type="button"
@@ -1651,7 +1617,7 @@ export function SetorView() {
             {depositMode === "old" ? (
               <div className="space-y-2.5">
                 {/* Header kolom desktop */}
-                <div className="hidden sm:grid sm:grid-cols-[1.25fr_1fr_1.15fr_34px] gap-2 px-2.5 text-[11px] font-bold text-zinc-400">
+                <div className="hidden sm:grid sm:grid-cols-[1.25fr_1fr_34px] gap-2 px-2.5 text-[11px] font-bold text-zinc-400">
                   <span className="inline-flex items-center gap-1.5">
                     <Mail className="size-3 text-sky-400" />
                     <span>
@@ -1664,140 +1630,79 @@ export function SetorView() {
                       Password <span className="text-rose-400">*</span>
                     </span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="size-3 text-sky-400" />
-                    <span>
-                      Secret Key 2FA <span className="text-rose-400">*</span>
-                    </span>
-                  </span>
                   <span aria-hidden="true" />
                 </div>
 
-                {/* Baris Email + Password + Secret Key */}
+                {/* Baris Email + Password */}
                 <div className="space-y-2">
-                  {oldEmailRows.map((row, idx) => {
-                    const normalizedSecret = normalizeSecret(row.secretKey);
-                    const hasTypedSecret = row.secretKey.trim().length > 0;
-                    const isSecretValid =
-                      Boolean(normalizedSecret) && isValidBase32Secret(normalizedSecret);
-                    const hasFallbackTotp =
-                      !hasTypedSecret &&
-                      Boolean(row.email.trim()) &&
-                      totpByEmail.has(row.email.trim().toLowerCase());
+                  {oldEmailRows.map((row, idx) => (
+                    <div
+                      key={row.id}
+                      className="rounded-2xl border border-white/10 bg-black/40 p-2.5 sm:p-2 transition-colors focus-within:border-sky-500/35"
+                    >
+                      <div className="flex items-center justify-between mb-2 sm:hidden">
+                        <span className="text-[11px] font-bold text-sky-300">
+                          Akun Gmail #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOldEmailRow(row.id)}
+                          title={oldEmailRows.length > 1 ? "Hapus baris ini" : "Kosongkan baris"}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="size-3" />
+                          <span>{oldEmailRows.length > 1 ? "Hapus" : "Reset"}</span>
+                        </button>
+                      </div>
 
-                    return (
-                      <div
-                        key={row.id}
-                        className="rounded-2xl border border-white/10 bg-black/40 p-2.5 sm:p-2 transition-colors focus-within:border-sky-500/35"
-                      >
-                        <div className="flex items-center justify-between mb-2 sm:hidden">
-                          <span className="text-[11px] font-bold text-sky-300">
-                            Akun Gmail #{idx + 1}
+                      <div className="grid grid-cols-1 sm:grid-cols-[1.25fr_1fr_34px] gap-2 items-center">
+                        {/* Kolom 1: Email */}
+                        <div className="relative flex items-center">
+                          <span className="hidden sm:inline-block absolute left-2.5 font-mono text-[11px] font-semibold text-zinc-500 select-none">
+                            {idx + 1}.
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveOldEmailRow(row.id)}
-                            title={oldEmailRows.length > 1 ? "Hapus baris ini" : "Kosongkan baris"}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="size-3" />
-                            <span>{oldEmailRows.length > 1 ? "Hapus" : "Reset"}</span>
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-[1.25fr_1fr_1.15fr_34px] gap-2 items-center">
-                          {/* Kolom 1: Email */}
-                          <div className="relative flex items-center">
-                            <span className="hidden sm:inline-block absolute left-2.5 font-mono text-[11px] font-semibold text-zinc-500 select-none">
-                              {idx + 1}.
-                            </span>
-                            <input
-                              type="email"
-                              value={row.email}
-                              onChange={(e) =>
-                                handleUpdateOldEmailRow(row.id, "email", e.target.value)
-                              }
-                              placeholder="contoh@gmail.com"
-                              aria-label={`Email Gmail baris ${idx + 1}`}
-                              spellCheck={false}
-                              autoCapitalize="none"
-                              autoCorrect="off"
-                              className="w-full rounded-xl border border-white/12 bg-black/55 px-3 sm:pl-7 sm:pr-3 py-2 font-mono text-xs text-white placeholder:text-zinc-500 placeholder:font-sans focus:border-sky-500/70 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-                            />
-                          </div>
-
-                          {/* Kolom 2: Password */}
                           <input
-                            type="text"
-                            value={row.password}
+                            type="email"
+                            value={row.email}
                             onChange={(e) =>
-                              handleUpdateOldEmailRow(row.id, "password", e.target.value)
+                              handleUpdateOldEmailRow(row.id, "email", e.target.value)
                             }
-                            placeholder="Password email..."
-                            aria-label={`Password baris ${idx + 1}`}
+                            placeholder="contoh@gmail.com"
+                            aria-label={`Email Gmail baris ${idx + 1}`}
                             spellCheck={false}
                             autoCapitalize="none"
                             autoCorrect="off"
-                            className="w-full rounded-xl border border-white/12 bg-black/55 px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-500 placeholder:font-sans focus:border-sky-500/70 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                            className="w-full rounded-xl border border-white/12 bg-black/55 px-3 sm:pl-7 sm:pr-3 py-2 font-mono text-xs text-white placeholder:text-zinc-500 placeholder:font-sans focus:border-sky-500/70 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
                           />
-
-                          {/* Kolom 3: Secret Key 2FA */}
-                          <div className="relative flex items-center">
-                            <input
-                              type="text"
-                              value={row.secretKey}
-                              onChange={(e) =>
-                                handleUpdateOldEmailRow(row.id, "secretKey", e.target.value)
-                              }
-                              placeholder={
-                                hasFallbackTotp
-                                  ? "Sudah terisi di Winter 2FA"
-                                  : "Secret Key 2FA (Base32)..."
-                              }
-                              aria-label={`Secret Key 2FA baris ${idx + 1}`}
-                              spellCheck={false}
-                              autoCapitalize="characters"
-                              autoCorrect="off"
-                              className={cn(
-                                "w-full rounded-xl border bg-black/55 pl-3 pr-8 py-2 font-mono text-xs text-white placeholder:text-zinc-500 placeholder:font-sans focus:outline-none focus:ring-2",
-                                isSecretValid || hasFallbackTotp
-                                  ? "border-emerald-500/45 focus:border-emerald-400/70 focus:ring-emerald-500/20"
-                                  : hasTypedSecret
-                                    ? "border-amber-500/55 focus:border-amber-400/70 focus:ring-amber-500/20"
-                                    : "border-white/12 focus:border-sky-500/70 focus:ring-sky-500/20"
-                              )}
-                            />
-                            {(isSecretValid || hasFallbackTotp) && (
-                              <span
-                                title="Secret Key 2FA valid"
-                                className="pointer-events-none absolute right-2.5 text-emerald-400"
-                              >
-                                <CheckCircle2 className="size-3.5" />
-                              </span>
-                            )}
-                            {hasTypedSecret && !isSecretValid && (
-                              <span
-                                title="Format Secret Key 2FA belum valid (Base32 min. 16 karakter)"
-                                className="pointer-events-none absolute right-2.5 text-amber-400"
-                              >
-                                <ShieldAlert className="size-3.5" />
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Tombol Hapus baris (desktop) */}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveOldEmailRow(row.id)}
-                            title={oldEmailRows.length > 1 ? "Hapus baris ini" : "Kosongkan baris"}
-                            className="hidden sm:inline-flex size-[34px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-zinc-400 hover:text-rose-400 hover:border-rose-500/35 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
                         </div>
+
+                        {/* Kolom 2: Password */}
+                        <input
+                          type="text"
+                          value={row.password}
+                          onChange={(e) =>
+                            handleUpdateOldEmailRow(row.id, "password", e.target.value)
+                          }
+                          placeholder="Password email..."
+                          aria-label={`Password baris ${idx + 1}`}
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          className="w-full rounded-xl border border-white/12 bg-black/55 px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-500 placeholder:font-sans focus:border-sky-500/70 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                        />
+
+                        {/* Tombol Hapus baris (desktop) */}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOldEmailRow(row.id)}
+                          title={oldEmailRows.length > 1 ? "Hapus baris ini" : "Kosongkan baris"}
+                          className="hidden sm:inline-flex size-[34px] items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-zinc-400 hover:text-rose-400 hover:border-rose-500/35 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </div>
 
                 {/* Tombol Tambah Lagi */}
@@ -1881,7 +1786,7 @@ export function SetorView() {
                   {setoranCheckResults.map((item) => {
                     const needs2fa =
                       item.status === "LIVE" &&
-                      !effectiveTotpByEmail.has(item.email.toLowerCase());
+                      !totpByEmail.has(item.email.toLowerCase());
                     return (
                       <div
                         key={item.index + item.email}
@@ -1930,17 +1835,8 @@ export function SetorView() {
 
                 {liveMissing2faCount > 0 && (
                   <p className="mt-2 text-[0.72rem] text-amber-300 bg-amber-950/40 rounded-xl p-2.5 border border-amber-500/30 leading-relaxed">
-                    {depositMode === "old" ? (
-                      <>
-                        ⚠️ <strong>Wajib isi Secret Key 2FA terlebih dahulu</strong> pada kolom{" "}
-                        <strong>Secret Key 2FA</strong> di samping email yang LIVE sebelum mengirim setoran.
-                      </>
-                    ) : (
-                      <>
-                        ⚠️ <strong>Wajib masukkan Secret Key 2FA terlebih dahulu</strong> di kolom{" "}
-                        <strong>Winter 2FA - TOTP</strong> untuk email yang LIVE sebelum mengirim setoran.
-                      </>
-                    )}
+                    ⚠️ <strong>Wajib masukkan Secret Key 2FA terlebih dahulu</strong> di kolom{" "}
+                    <strong>Winter 2FA - TOTP</strong> di bawah untuk email yang LIVE sebelum mengirim setoran.
                   </p>
                 )}
 
@@ -2049,7 +1945,7 @@ export function SetorView() {
               <div className="flex flex-wrap items-center gap-2">
                 {(() => {
                   const candidateMissing2fa = totpCandidateEmails.filter(
-                    (em) => !effectiveTotpByEmail.has(em.toLowerCase())
+                    (em) => !totpByEmail.has(em.toLowerCase())
                   ).length;
                   const disabledSubmitHint = !isSetorServiceActive
                     ? "Setoran ditutup sementara"
