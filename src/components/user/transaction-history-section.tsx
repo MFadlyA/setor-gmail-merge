@@ -4,6 +4,8 @@ import * as React from "react";
 import {
   BanknoteArrowDown,
   BanknoteArrowUp,
+  ChevronLeft,
+  ChevronRight,
   Gift,
   ReceiptText,
   type LucideIcon,
@@ -154,8 +156,12 @@ export function useUnifiedTransactionsCount(): number {
   }, [transactions, withdrawals]);
 }
 
+const TX_PAGE_SIZE = 10;
+
 export function TransactionHistorySection() {
   const { withdrawals, transactions, isHistoryLoading } = useUserProfile();
+  const [currentPage, setCurrentPage] = React.useState(0);
+  const touchStartX = React.useRef<number | null>(null);
 
   const unifiedTransactions: UnifiedTransaction[] = React.useMemo(() => {
     const list: UnifiedTransaction[] = [];
@@ -193,6 +199,30 @@ export function TransactionHistorySection() {
 
     return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [transactions, withdrawals]);
+
+  const totalPages = Math.max(1, Math.ceil(unifiedTransactions.length / TX_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages - 1);
+  const visibleTransactions = React.useMemo(
+    () => unifiedTransactions.slice(safePage * TX_PAGE_SIZE, (safePage + 1) * TX_PAGE_SIZE),
+    [unifiedTransactions, safePage],
+  );
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartX.current === null || totalPages <= 1) return;
+    const endX = e.changedTouches[0]?.clientX;
+    if (typeof endX !== "number") return;
+    const delta = endX - touchStartX.current;
+    touchStartX.current = null;
+    if (delta <= -50 && safePage < totalPages - 1) {
+      setCurrentPage(safePage + 1);
+    } else if (delta >= 50 && safePage > 0) {
+      setCurrentPage(safePage - 1);
+    }
+  };
 
   if (isHistoryLoading) {
     return (
@@ -232,17 +262,97 @@ export function TransactionHistorySection() {
 
   return (
     <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 shadow-2xl">
-      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
         <p className="text-[0.8rem] font-semibold text-white">Riwayat Transaksi</p>
-        <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[0.68rem] font-semibold text-zinc-300 tabular-nums">
-          {unifiedTransactions.length} data
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-[0.68rem] font-semibold text-zinc-300 tabular-nums">
+            {totalPages > 1
+              ? `${safePage * TX_PAGE_SIZE + 1}–${Math.min((safePage + 1) * TX_PAGE_SIZE, unifiedTransactions.length)} dari ${unifiedTransactions.length} data`
+              : `${unifiedTransactions.length} data`}
+          </span>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                disabled={safePage === 0}
+                aria-label="Halaman sebelumnya"
+                className="inline-flex size-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={safePage >= totalPages - 1}
+                aria-label="Halaman selanjutnya"
+                className="inline-flex size-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-      <div className="divide-y divide-white/5">
-        {unifiedTransactions.map((record, index) => (
+
+      <div
+        key={`tx-page-${safePage}`}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="divide-y divide-white/5 touch-pan-y"
+      >
+        {visibleTransactions.map((record, index) => (
           <TransactionRow key={record.id} record={record} index={index} />
         ))}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/25 px-4 py-3 sm:px-5 md:px-6">
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+            disabled={safePage === 0}
+            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <ChevronLeft className="size-3.5" />
+            <span>Sebelumnya</span>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            {totalPages <= 7 ? (
+              Array.from({ length: totalPages }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setCurrentPage(idx)}
+                  aria-label={`Halaman ${idx + 1}`}
+                  aria-current={idx === safePage ? "page" : undefined}
+                  className={cn(
+                    "h-2 rounded-full transition-all cursor-pointer",
+                    idx === safePage
+                      ? "w-6 bg-sky-400"
+                      : "w-2 bg-white/20 hover:bg-white/40"
+                  )}
+                />
+              ))
+            ) : (
+              <span className="text-xs font-semibold text-zinc-400 tabular-nums">
+                {safePage + 1} / {totalPages}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+            disabled={safePage >= totalPages - 1}
+            className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <span>Selanjutnya</span>
+            <ChevronRight className="size-3.5" />
+          </button>
+        </div>
+      )}
     </Card>
   );
 }

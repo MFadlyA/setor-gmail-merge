@@ -105,49 +105,49 @@ export function DashboardView() {
                   className="pointer-events-none absolute -bottom-28 -left-20 size-56 rounded-full bg-indigo-500/12 blur-3xl"
                 />
 
-                <div className="relative flex h-full flex-col justify-between gap-5 p-5 sm:p-6">
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-[0.7rem] font-bold tracking-widest text-zinc-400 uppercase">
-                          Saldo Dompet Kamu
+                <div className="relative flex h-full flex-col justify-between gap-4 p-5 sm:p-6">
+                  {/* Header: Saldo + nominal */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 ring-1 ring-white/15">
+                          <Wallet className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
+                        </span>
+                        <p className="text-xs font-bold tracking-wider text-zinc-300 uppercase">
+                          Saldo
                         </p>
-                        {isWalletLoading ? (
-                          <div className="mt-2 py-0.5">
-                            <Skeleton className="h-9 w-40 rounded-lg bg-zinc-800" />
-                          </div>
-                        ) : (
-                          <p className="mt-2 text-[2.25rem] leading-none font-black tracking-tight text-white tabular-nums sm:text-[2.6rem] md:text-[2.85rem] drop-shadow-[0_2px_18px_rgba(56,189,248,0.18)]">
-                            {formatIDR(wallet.balance)}
-                          </p>
-                        )}
                       </div>
-                      <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/35 ring-1 ring-white/20">
-                        <Wallet className="size-5.5" strokeWidth={2.2} aria-hidden="true" />
-                      </span>
+                      {isWalletLoading ? (
+                        <div className="mt-2 py-0.5">
+                          <Skeleton className="h-9 w-40 rounded-lg bg-zinc-800" />
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[2.15rem] leading-none font-black tracking-tight text-white tabular-nums sm:text-[2.45rem] drop-shadow-[0_2px_18px_rgba(56,189,248,0.18)]">
+                          {formatIDR(wallet.balance)}
+                        </p>
+                      )}
                     </div>
+                  </div>
 
-                    {/* Rate & Min Withdrawal inline */}
-                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
-                      <div>
-                        <div className="flex items-center gap-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-sky-300/85">
-                          <Zap className="size-3 text-sky-400 fill-sky-400/30 shrink-0" aria-hidden="true" />
-                          <span>Harga / Gmail</span>
-                        </div>
-                        <p className="mt-0.5 text-sm sm:text-base font-black text-white tabular-nums">
-                          {formatIDR(pricePerGmail)}
-                        </p>
+                  {/* Rate & Min Withdrawal balanced 2-column strip */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-2xl border border-white/8 bg-black/30 px-3.5 py-2.5">
+                      <div className="flex items-center gap-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-sky-300/85">
+                        <Zap className="size-3 text-sky-400 fill-sky-400/30 shrink-0" aria-hidden="true" />
+                        <span>Harga / Gmail</span>
                       </div>
-                      <div className="h-7 w-[1px] bg-white/10 hidden sm:block" aria-hidden="true" />
-                      <div>
-                        <div className="flex items-center gap-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-zinc-400">
-                          <Target className="size-3 text-sky-400 shrink-0" aria-hidden="true" />
-                          <span>Min. Penarikan</span>
-                        </div>
-                        <p className="mt-0.5 text-sm sm:text-base font-black text-white tabular-nums">
-                          {formatIDR(minWithdrawal)}
-                        </p>
+                      <p className="mt-1 text-sm sm:text-base font-black text-white tabular-nums">
+                        {formatIDR(pricePerGmail)}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-white/8 bg-black/30 px-3.5 py-2.5">
+                      <div className="flex items-center gap-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-zinc-400">
+                        <Target className="size-3 text-sky-400 shrink-0" aria-hidden="true" />
+                        <span>Min. Penarikan</span>
                       </div>
+                      <p className="mt-1 text-sm sm:text-base font-black text-white tabular-nums">
+                        {formatIDR(minWithdrawal)}
+                      </p>
                     </div>
                   </div>
 
@@ -155,7 +155,7 @@ export function DashboardView() {
                     <button
                       type="button"
                       onClick={() => setTarikModalOpen(true)}
-                      className="btn-shimmer inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 text-[0.92rem] font-bold text-white shadow-lg shadow-sky-500/30 transition-all duration-300 ease-out hover:from-sky-300 hover:to-blue-500 hover:shadow-sky-500/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 active:scale-[0.99] cursor-pointer"
+                      className="btn-shimmer inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 px-4 text-[0.9rem] font-bold text-white shadow-lg shadow-sky-500/30 transition-all duration-300 ease-out hover:from-sky-300 hover:to-blue-500 hover:shadow-sky-500/45 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 active:scale-[0.99] cursor-pointer"
                     >
                       <Wallet className="size-4" aria-hidden="true" />
                       Tarik Saldo

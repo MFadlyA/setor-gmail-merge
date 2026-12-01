@@ -2,20 +2,18 @@
 
 import * as React from "react";
 import {
-  CalendarDays,
   Mail,
   CircleCheck,
   CircleX,
   ScanSearch,
+  ChevronLeft,
   ChevronRight,
-  ShieldCheck,
   AlertTriangle,
   Smartphone,
   ShieldAlert,
   HelpCircle,
-  ReceiptText,
 } from "lucide-react";
-import { Card, SectionHeading } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { StatusSummaryGrid, type StatusCardItem } from "@/components/ui/status-summary-cards";
 import { StatusBadge, type Tone } from "@/components/ui/status";
 import { PageShell, Reveal, EmptyState } from "@/components/layout/page-shell";
@@ -24,9 +22,7 @@ import {
   useUnifiedTransactionsCount,
 } from "@/components/user/transaction-history-section";
 import {
-  timeRanges,
   type DepositRecord,
-  type TimeRange,
   isAcceptedDepositStatus,
   isRejectedDepositStatus,
   isDepositPendingQueue,
@@ -107,18 +103,7 @@ const statusMeta: Record<string, StatusMetaEntry> = {
   },
 };
 
-/* ------------------------------------------------------------------ */
-/* Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
-function withinRange(iso: string, range: TimeRange): boolean {
-  if (range === "all") return true;
-  const diff = Date.now() - new Date(iso).getTime();
-  const day = 24 * 60 * 60 * 1000;
-  if (range === "today") return diff < day;
-  if (range === "7d") return diff < 7 * day;
-  return diff < 30 * day;
-}
+const PAGE_SIZE = 10;
 
 /* ------------------------------------------------------------------ */
 /* Row                                                                 */
@@ -252,8 +237,9 @@ export function RiwayatSection() {
   const { deposits, isDepositsLoading } = useUserProfile();
   const txCount = useUnifiedTransactionsCount();
   const [activeSectionTab, setActiveSectionTab] = React.useState<"setor" | "transaksi">("setor");
-  const [range, setRange] = React.useState<TimeRange>("all");
   const [statusFilter, setStatusFilter] = React.useState<RiwayatStatusFilter>("semua");
+  const [currentPage, setCurrentPage] = React.useState(0);
+  const touchStartX = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -272,7 +258,6 @@ export function RiwayatSection() {
   const filtered = React.useMemo(() => {
     return deposits
       .filter((d) => {
-        if (!withinRange(d.createdAt, range)) return false;
         if (statusFilter === "diterima") return isAcceptedDepositStatus(d.status);
         if (statusFilter === "dicek") return isDepositPendingQueue(d.status, d.checkStatus);
         if (statusFilter === "bermasalah") return isDepositProblematic(d.status, d.checkStatus);
@@ -280,7 +265,14 @@ export function RiwayatSection() {
         return true;
       })
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-  }, [deposits, range, statusFilter]);
+  }, [deposits, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages - 1);
+  const visibleDeposits = React.useMemo(
+    () => filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [filtered, safePage],
+  );
 
   const counts = React.useMemo(() => {
     const base: Record<string, number> = {
@@ -291,21 +283,19 @@ export function RiwayatSection() {
       ditolak: 0,
     };
     for (const d of deposits) {
-      if (withinRange(d.createdAt, range)) {
-        base.semua += 1;
-        if (isDepositPendingQueue(d.status, d.checkStatus)) {
-          base.dicek += 1;
-        } else if (isAcceptedDepositStatus(d.status)) {
-          base.diterima += 1;
-        } else if (isRejectedDepositStatus(d.status)) {
-          base.ditolak += 1;
-        } else if (isDepositProblematic(d.status, d.checkStatus)) {
-          base.bermasalah += 1;
-        }
+      base.semua += 1;
+      if (isDepositPendingQueue(d.status, d.checkStatus)) {
+        base.dicek += 1;
+      } else if (isAcceptedDepositStatus(d.status)) {
+        base.diterima += 1;
+      } else if (isRejectedDepositStatus(d.status)) {
+        base.ditolak += 1;
+      } else if (isDepositProblematic(d.status, d.checkStatus)) {
+        base.bermasalah += 1;
       }
     }
     return base;
-  }, [deposits, range]);
+  }, [deposits]);
 
   const riwayatStatusItems: StatusCardItem[] = React.useMemo(
     () => [
@@ -351,24 +341,31 @@ export function RiwayatSection() {
   const handleStatusCardSelect = (id: string) => {
     const nextId = id as RiwayatStatusFilter;
     setStatusFilter((prev) => (prev === nextId && nextId !== "semua" ? "semua" : nextId));
+    setCurrentPage(0);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartX.current === null || totalPages <= 1) return;
+    const endX = e.changedTouches[0]?.clientX;
+    if (typeof endX !== "number") return;
+    const delta = endX - touchStartX.current;
+    touchStartX.current = null;
+    if (delta <= -50 && safePage < totalPages - 1) {
+      setCurrentPage(safePage + 1);
+    } else if (delta >= 50 && safePage > 0) {
+      setCurrentPage(safePage - 1);
+    }
   };
 
   return (
-    <div id="riwayat-setoran" className="w-full space-y-5">
-      {/* Header + Tab Switcher: Setoran & Transaksi */}
+    <div id="riwayat-setoran" className="w-full space-y-4">
+      {/* Tab Switcher: Setoran & Transaksi */}
       <Reveal delay={140}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <SectionHeading
-            title={activeSectionTab === "setor" ? "Riwayat Setoran" : "Riwayat Transaksi"}
-            icon={
-              activeSectionTab === "setor" ? (
-                <ShieldCheck className="size-4 text-sky-400" aria-hidden="true" />
-              ) : (
-                <ReceiptText className="size-4 text-sky-400" aria-hidden="true" />
-              )
-            }
-          />
-
+        <div className="flex items-center justify-center sm:justify-start">
           <div
             role="tablist"
             aria-label="Pilih Setoran atau Transaksi"
@@ -380,7 +377,7 @@ export function RiwayatSection() {
               aria-selected={activeSectionTab === "setor"}
               onClick={() => setActiveSectionTab("setor")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
+                "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[0.74rem] font-bold transition-all cursor-pointer",
                 activeSectionTab === "setor"
                   ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-sm shadow-sky-500/30"
                   : "text-zinc-400 hover:text-white"
@@ -394,7 +391,7 @@ export function RiwayatSection() {
               aria-selected={activeSectionTab === "transaksi"}
               onClick={() => setActiveSectionTab("transaksi")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.72rem] font-bold transition-all cursor-pointer",
+                "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[0.74rem] font-bold transition-all cursor-pointer",
                 activeSectionTab === "transaksi"
                   ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-sm shadow-sky-500/30"
                   : "text-zinc-400 hover:text-white"
@@ -418,42 +415,14 @@ export function RiwayatSection() {
         </div>
 
         {activeSectionTab === "setor" && (
-          <>
-            {/* Filter Rentang Waktu (Hari ini, 7 Hari, Semua) */}
-            <div className="mt-3.5 mb-3.5 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5 shadow-card md:gap-3 md:p-2">
-              <span className="flex shrink-0 items-center gap-1.5 pl-2 pr-1 text-[0.72rem] font-semibold text-zinc-400">
-                <CalendarDays className="size-3.5" aria-hidden="true" />
-              </span>
-              {timeRanges
-                .filter((option) => option.value !== "30d")
-                .map((option) => {
-                  const isActive = range === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => setRange(option.value)}
-                      aria-pressed={isActive}
-                      className={cn(
-                        "flex-1 rounded-xl px-2 py-2 text-[0.76rem] font-semibold transition-[background-color,color,box-shadow] duration-300 cursor-pointer",
-                        isActive
-                          ? "bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30 font-bold"
-                          : "text-zinc-400 hover:bg-white/5 hover:text-white",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-            </div>
-
+          <div className="mt-3.5">
             <StatusSummaryGrid
               items={riwayatStatusItems}
               isLoading={isDepositsLoading}
               activeId={statusFilter}
               onSelect={handleStatusCardSelect}
             />
-          </>
+          </div>
         )}
       </Reveal>
 
@@ -463,94 +432,163 @@ export function RiwayatSection() {
           <TransactionHistorySection />
         </Reveal>
       ) : (
-        <>
-          {/* Daftar Setoran */}
-          <Reveal delay={160}>
-            {isDepositsLoading ? (
-              <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
-                <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-3.5 w-32" />
-                </div>
-                <div className="divide-y divide-white/10">
-                  {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 md:px-6 md:py-4">
-                      <Skeleton className="size-10 md:size-11 rounded-2xl shrink-0" />
-                      <div className="flex-1 space-y-1.5 min-w-0">
-                        <Skeleton className="h-4 w-44" />
-                        <Skeleton className="h-3 w-32" />
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <Skeleton className="h-4 w-16" />
-                        <Skeleton className="h-5 w-16 rounded-full" />
-                      </div>
+        <Reveal delay={160}>
+          {isDepositsLoading ? (
+            <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-3.5 w-32" />
+              </div>
+              <div className="divide-y divide-white/10">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 md:px-6 md:py-4">
+                    <Skeleton className="size-10 md:size-11 rounded-2xl shrink-0" />
+                    <div className="flex-1 space-y-1.5 min-w-0">
+                      <Skeleton className="h-4 w-44" />
+                      <Skeleton className="h-3 w-32" />
                     </div>
-                  ))}
-                </div>
-              </Card>
-            ) : filtered.length > 0 ? (
-              <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
-                  <div className="flex items-center gap-2">
-                    <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
-                    {statusFilter !== "semua" && (
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter("semua")}
-                        className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
-                      >
-                        {STATUS_FILTER_LABELS[statusFilter]} ×
-                      </button>
-                    )}
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <Skeleton className="h-4 w-16" />
+                      <Skeleton className="h-5 w-16 rounded-full" />
+                    </div>
                   </div>
-                  <span className="text-[0.72rem] text-zinc-400 tabular-nums">
-                    {filtered.length} Gmail
-                  </span>
-                </div>
-                <div className="divide-y divide-white/10">
-                  {filtered.map((record, index) => (
-                    <DepositRow key={record.id} record={record} index={index} />
-                  ))}
-                </div>
-              </Card>
-            ) : (
-              <EmptyState
-                icon={<Mail className="size-6 text-sky-400" aria-hidden="true" />}
-                title="Tidak ada setoran"
-                description={
-                  statusFilter !== "semua"
-                    ? `Tidak ada setoran dengan status "${STATUS_FILTER_LABELS[statusFilter]}" pada periode ini.`
-                    : "Belum ada setoran pada periode ini."
-                }
-                action={
-                  statusFilter !== "semua" ? (
+                ))}
+              </div>
+            </Card>
+          ) : filtered.length > 0 ? (
+            <Card className="overflow-hidden border border-white/10 bg-[#121217]/85 backdrop-blur-xl shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5 md:px-6 md:py-4">
+                <div className="flex items-center gap-2">
+                  <p className="text-[0.8rem] font-semibold text-white">Daftar Setoran</p>
+                  {statusFilter !== "semua" && (
                     <button
                       type="button"
-                      onClick={() => setStatusFilter("semua")}
-                      className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
+                      onClick={() => {
+                        setStatusFilter("semua");
+                        setCurrentPage(0);
+                      }}
+                      className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
                     >
-                      Tampilkan Semua Status
+                      {STATUS_FILTER_LABELS[statusFilter]} ×
                     </button>
-                  ) : undefined
-                }
-              />
-            )}
-          </Reveal>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[0.72rem] text-zinc-400 tabular-nums">
+                    {totalPages > 1
+                      ? `${safePage * PAGE_SIZE + 1}–${Math.min((safePage + 1) * PAGE_SIZE, filtered.length)} dari ${filtered.length} Gmail`
+                      : `${filtered.length} Gmail`}
+                  </span>
+                  {totalPages > 1 && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                        disabled={safePage === 0}
+                        aria-label="Halaman sebelumnya"
+                        className="inline-flex size-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      >
+                        <ChevronLeft className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+                        disabled={safePage >= totalPages - 1}
+                        aria-label="Halaman selanjutnya"
+                        className="inline-flex size-7 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      >
+                        <ChevronRight className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
 
-          {/* See all when filtered to narrower range */}
-          {filtered.length > 0 && range !== "all" && (
-            <Reveal delay={180}>
-              <button
-                type="button"
-                onClick={() => setRange("all")}
-                className="flex w-full items-center justify-center gap-1 rounded-2xl py-2.5 text-[0.78rem] font-semibold text-sky-400 transition-colors duration-300 hover:bg-sky-500/10 hover:text-sky-300 cursor-pointer"
+              <div
+                key={`deposits-page-${safePage}`}
+                onTouchStart={handleTouchStart}
+                onTouchEnd={handleTouchEnd}
+                className="divide-y divide-white/10 touch-pan-y"
               >
-                Tampilkan semua riwayat
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </button>
-            </Reveal>
+                {visibleDeposits.map((record, index) => (
+                  <DepositRow key={record.id} record={record} index={index} />
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/25 px-4 py-3 sm:px-5 md:px-6">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                    disabled={safePage === 0}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    <ChevronLeft className="size-3.5" />
+                    <span>Sebelumnya</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    {totalPages <= 7 ? (
+                      Array.from({ length: totalPages }).map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setCurrentPage(idx)}
+                          aria-label={`Halaman ${idx + 1}`}
+                          aria-current={idx === safePage ? "page" : undefined}
+                          className={cn(
+                            "h-2 rounded-full transition-all cursor-pointer",
+                            idx === safePage
+                              ? "w-6 bg-sky-400"
+                              : "w-2 bg-white/20 hover:bg-white/40"
+                          )}
+                        />
+                      ))
+                    ) : (
+                      <span className="text-xs font-semibold text-zinc-400 tabular-nums">
+                        {safePage + 1} / {totalPages}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+                    disabled={safePage >= totalPages - 1}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    <span>Selanjutnya</span>
+                    <ChevronRight className="size-3.5" />
+                  </button>
+                </div>
+              )}
+            </Card>
+          ) : (
+            <EmptyState
+              icon={<Mail className="size-6 text-sky-400" aria-hidden="true" />}
+              title="Tidak ada setoran"
+              description={
+                statusFilter !== "semua"
+                  ? `Tidak ada setoran dengan status "${STATUS_FILTER_LABELS[statusFilter]}".`
+                  : "Belum ada setoran Gmail."
+              }
+              action={
+                statusFilter !== "semua" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("semua");
+                      setCurrentPage(0);
+                    }}
+                    className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10 transition-all cursor-pointer"
+                  >
+                    Tampilkan Semua Status
+                  </button>
+                ) : undefined
+              }
+            />
           )}
-        </>
+        </Reveal>
       )}
     </div>
   );

@@ -78,11 +78,11 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
       />
 
       <div className="relative flex h-full flex-col justify-between gap-4 p-5 sm:p-6">
-        {/* Identitas User: Kiri Avatar + Nama, Kanan Atas Email + Tanggal Gabung */}
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 min-w-0">
+        {/* Identitas User: Kiri Avatar + Nama, Kanan Email + Tanggal Gabung (sejajar rapi) */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 pb-3.5 border-b border-white/10">
           {isLoading ? (
             <div className="flex items-center gap-3.5 w-full">
-              <Skeleton className="size-14 sm:size-15 rounded-full shrink-0" />
+              <Skeleton className="size-12 sm:size-13 rounded-full shrink-0" />
               <div className="space-y-2 flex-1">
                 <Skeleton className="h-5 w-36 rounded-lg" />
                 <Skeleton className="h-3.5 w-44 rounded-md" />
@@ -90,11 +90,11 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3.5 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <div
                   onClick={() => fileInputRef.current?.click()}
                   title="Klik untuk ganti foto profil"
-                  className="relative flex size-14 sm:size-15 shrink-0 items-center justify-center rounded-full border-2 border-sky-400/30 bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/25 ring-3 ring-sky-500/20 cursor-pointer transition-transform hover:scale-105 active:scale-95"
+                  className="relative flex size-12 sm:size-13 shrink-0 items-center justify-center rounded-full border-2 border-sky-400/30 bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 text-white shadow-lg shadow-sky-500/25 ring-2 ring-sky-500/20 cursor-pointer transition-transform hover:scale-105 active:scale-95"
                 >
                   {avatarImage ? (
                     <img
@@ -103,17 +103,17 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
                       className="size-full rounded-full object-cover"
                     />
                   ) : (
-                    <span className="text-lg sm:text-xl font-black tracking-tight text-white select-none">
+                    <span className="text-base sm:text-lg font-black tracking-tight text-white select-none">
                       {firstLetter}
                     </span>
                   )}
-                  <div className="absolute bottom-0 right-0 flex size-5 items-center justify-center rounded-full border-2 border-[#121217] bg-gradient-to-r from-sky-400 to-blue-600 text-white shadow-xs">
+                  <div className="absolute -bottom-0.5 -right-0.5 flex size-4.5 items-center justify-center rounded-full border-2 border-[#121217] bg-gradient-to-r from-sky-400 to-blue-600 text-white shadow-xs">
                     <Camera className="size-2.5" />
                   </div>
                 </div>
 
                 <div className="min-w-0 space-y-1">
-                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
+                  <h2 className="text-base sm:text-[1.08rem] font-extrabold tracking-tight text-white truncate leading-tight">
                     {userProfile.name}
                   </h2>
                   {userProfile.role?.toLowerCase() === "admin" && (
@@ -133,14 +133,14 @@ export function ProfileIdentityCard({ className = "" }: { className?: string }) 
                 </div>
               </div>
 
-              {/* Kanan Atas: Email & Tanggal Gabung */}
-              <div className="flex flex-col sm:items-end gap-1 text-[11px] sm:text-xs text-zinc-400 min-w-0 sm:max-w-[52%] sm:text-right">
+              {/* Kanan: Email & Tanggal Gabung */}
+              <div className="flex flex-col sm:items-end gap-1 text-[11px] sm:text-xs text-zinc-400 min-w-0 sm:max-w-[54%] sm:text-right">
                 <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
-                  <Mail className="size-3.5 text-sky-400 shrink-0" />
+                  <Mail className="size-3 text-sky-400 shrink-0" />
                   <span className="truncate text-zinc-200 font-medium">{userProfile.email}</span>
                 </span>
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <Calendar className="size-3.5 text-sky-400 shrink-0" />
+                <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-zinc-400">
+                  <Calendar className="size-3 text-sky-400 shrink-0" />
                   <span>Gabung {userProfile.joinedAt || "-"}</span>
                 </span>
               </div>

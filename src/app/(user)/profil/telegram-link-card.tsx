@@ -164,50 +164,52 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
 
   if (compact) {
     return (
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Send className="size-3.5 text-[#229ED9] shrink-0" aria-hidden="true" />
-            <span className="text-[0.74rem] font-extrabold text-white tracking-tight">
-              Bot &amp; Notifikasi Telegram
-            </span>
+      <div className="flex flex-1 flex-col justify-between gap-3">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Send className="size-3.5 text-[#229ED9] shrink-0" aria-hidden="true" />
+              <span className="text-xs font-extrabold text-white tracking-tight">
+                Bot &amp; Notifikasi Telegram
+              </span>
+            </div>
+
+            {!isLoading && available && linked ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                <CheckCircle2 className="size-2.5" />
+                Terhubung
+              </span>
+            ) : !isLoading && available ? (
+              <a
+                href={TELEGRAM_BOT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#38bdf8] hover:text-sky-300 hover:underline"
+              >
+                Buka @{TELEGRAM_BOT_USERNAME}
+                <ExternalLink className="size-2.5" />
+              </a>
+            ) : null}
           </div>
 
-          {!isLoading && available && linked ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
-              <CheckCircle2 className="size-2.5" />
-              Terhubung
-            </span>
-          ) : !isLoading && available ? (
-            <a
-              href={TELEGRAM_BOT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#38bdf8] hover:text-sky-300 hover:underline"
-            >
-              Buka @{TELEGRAM_BOT_USERNAME}
-              <ExternalLink className="size-2.5" />
-            </a>
-          ) : null}
+          {!isLoading && available && !linked && (
+            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+              <span className="rounded-full border border-sky-400/25 bg-sky-500/10 px-2.5 py-0.5 text-sky-200">
+                ⚡ Setor Gmail via Bot
+              </span>
+              <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-emerald-200">
+                🔔 Notif ACC &amp; WD Instan
+              </span>
+              <span className="rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-0.5 text-indigo-200">
+                💸 Tarik Saldo di Chat
+              </span>
+            </div>
+          )}
         </div>
-
-        {!isLoading && available && !linked && (
-          <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
-            <span className="rounded-full border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-sky-200">
-              ⚡ Setor Gmail via Bot
-            </span>
-            <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
-              🔔 Notif ACC &amp; WD Instan
-            </span>
-            <span className="rounded-full border border-indigo-400/25 bg-indigo-500/10 px-2 py-0.5 text-indigo-200">
-              💸 Tarik Saldo di Chat
-            </span>
-          </div>
-        )}
 
         <div>
           {isLoading ? (
-            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-11 w-full rounded-xl" />
           ) : !available ? (
             <p className="text-[11px] text-zinc-400">Segera hadir.</p>
           ) : linked ? (
@@ -258,12 +260,12 @@ export function TelegramLinkCard({ compact = false }: { compact?: boolean }) {
                 }
                 placeholder="Tempel kode 8 karakter dari /start"
                 aria-label="Kode penghubung Telegram"
-                className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs font-mono tracking-wider text-white placeholder:text-zinc-500 placeholder:tracking-normal placeholder:font-sans focus:border-sky-500/60 focus:outline-none"
+                className="min-w-0 flex-1 h-11 rounded-xl border border-white/12 bg-black/45 px-3.5 text-xs font-mono tracking-wider text-white placeholder:text-zinc-500 placeholder:tracking-normal placeholder:font-sans focus:border-sky-500/60 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!/^[A-Z0-9]{6,10}$/.test(code.trim()) || isSubmitting}
-                className="shrink-0 rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-sky-500/25 disabled:opacity-45 cursor-pointer transition-all"
+                className="shrink-0 h-11 rounded-xl bg-gradient-to-r from-sky-400 via-sky-500 to-blue-600 hover:from-sky-300 hover:to-blue-500 px-4 text-xs font-bold text-white shadow-sm shadow-sky-500/25 disabled:opacity-45 cursor-pointer transition-all"
               >
                 {isSubmitting ? "..." : "Hubungkan"}
               </button>
