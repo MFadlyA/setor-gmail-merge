@@ -184,6 +184,14 @@ export async function proxy(req: NextRequest) {
     return applySecurityHeaders(NextResponse.redirect(canonicalUrl, status));
   }
 
+  // checker.setorgmail.com serves the Gmail Live Checker at its root:
+  // rewrite "/" to "/checker" (query string preserved). Other paths on the
+  // subdomain behave exactly as on the main site.
+  const isCheckerHost = rawHost === "checker.setorgmail.com";
+  const checkerRootUrl =
+    isCheckerHost && pathname === "/" ? req.nextUrl.clone() : null;
+  if (checkerRootUrl) checkerRootUrl.pathname = "/checker";
+
   // Redirect legacy /admin/login directly to standard /login
   if (pathname === "/admin/login" || pathname.startsWith("/admin/login")) {
     const loginUrl = new URL("/login", req.url);
@@ -305,11 +313,17 @@ export async function proxy(req: NextRequest) {
     requestHeaders.set("authorization", `Bearer ${refreshedSession.accessToken}`);
   }
 
-  const response = NextResponse.next({
-    request: {
-      headers: requestHeaders,
-    },
-  });
+  const response = checkerRootUrl
+    ? NextResponse.rewrite(checkerRootUrl, {
+        request: {
+          headers: requestHeaders,
+        },
+      })
+    : NextResponse.next({
+        request: {
+          headers: requestHeaders,
+        },
+      });
   if (refreshedSession) {
     setSessionCookies(response, refreshedSession, isHttps);
   }
