@@ -7,6 +7,7 @@ import { FileText, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { useUserProfile } from "@/context/user-profile-context";
 import { clearClientSessionState } from "@/lib/supabase/session-bridge";
+import { clearSharedTotpAccounts } from "@/lib/totp-shared";
 
 export function TopBar() {
   const { tickets } = useUserProfile();
@@ -43,7 +44,7 @@ export function TopBar() {
       localStorage.removeItem("setorgmail_cached_withdrawals_v1");
       localStorage.removeItem("setorgmail_cached_transactions_v1");
       localStorage.removeItem("setorgmail_cached_tickets_v1");
-      localStorage.removeItem("setorgmail_totp_accounts_v2");
+      clearSharedTotpAccounts();
       localStorage.removeItem("user_profile_avatar");
     } catch {}
     toast.success("Berhasil keluar akun", {

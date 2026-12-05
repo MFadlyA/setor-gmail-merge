@@ -16,6 +16,8 @@ import {
   CheckCircle2,
   Calendar,
   ShieldAlert,
+  Shield,
+  ExternalLink,
   KeyRound,
   Mail,
   Plus,
@@ -23,45 +25,28 @@ import {
 import { PageShell, Reveal } from "@/components/layout/page-shell";
 import { Modal, ModalCloseButton } from "@/components/ui/modal";
 import { defaultPassword } from "@/lib/mock-data";
-import { TotpGeneratorCard } from "./totp-generator-card";
 import { cn, formatIDR } from "@/lib/utils";
 import {
-  getStoredGeneratedGmails,
-  saveStoredGeneratedGmails,
   saveStoredSubmittedGmails,
   getStoredCheckStatusMap,
   saveStoredCheckStatusMap,
 } from "@/lib/generated-storage";
+import {
+  getSharedGeneratedGmails,
+  saveSharedGeneratedGmails,
+  getSharedTotpAccounts,
+  saveSharedTotpAccounts,
+} from "@/lib/totp-shared";
 import { getCurrentAuthUser, insertUserDeposits } from "@/lib/supabase";
 import { secureRandomInt, isValidStrictGmail } from "@/lib/security";
 import { useUserProfile } from "@/context/user-profile-context";
 import { type TotpAccount, isValidBase32Secret } from "@/lib/totp";
 import type { PublicActiveEmailRequest } from "@/lib/email-requests";
 
-const TOTP_STORAGE_KEY = "setorgmail_totp_accounts_v2";
-
-function getStoredTotpAccounts(): TotpAccount[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(TOTP_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TotpAccount =>
-        Boolean(item && typeof item.email === "string" && typeof item.secret === "string")
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveStoredTotpAccounts(list: TotpAccount[]) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(TOTP_STORAGE_KEY, JSON.stringify(list));
-  } catch { }
-}
+// Winter 2FA kini tinggal di 2fa.setorgmail.com (halaman /2fa). Akun 2FA
+// dibaca dari shared store antar-subdomain (lihat src/lib/totp-shared.ts),
+// jadi setor di sini tetap wajib 2FA untuk email LIVE.
+export const WINTER_2FA_URL = "https://2fa.setorgmail.com";
 
 export interface SetoranCheckItem {
   index: number;
@@ -276,10 +261,20 @@ export function SetorView() {
     setSetoranCheckResults([]);
   };
 
-  // Mount effect: load existing generated batch, check statuses, and 2FA accounts from localStorage
+  // Mount effect: load existing generated batch, check statuses, and 2FA
+  // accounts from the cross-subdomain shared store (2fa.setorgmail.com).
+  const reloadSharedTotpAccounts = React.useCallback(() => {
+    setTotpAccounts(getSharedTotpAccounts());
+    const sharedGenerated = getSharedGeneratedGmails();
+    if (sharedGenerated.length > 0) {
+      setGeneratedList(sharedGenerated);
+      setGeneratedPool(new Set(sharedGenerated.map((e) => e.toLowerCase())));
+    }
+  }, []);
+
   React.useEffect(() => {
     setIsMounted(true);
-    const existing = getStoredGeneratedGmails();
+    const existing = getSharedGeneratedGmails();
     if (existing.length > 0) {
       setGeneratedList(existing);
       setGeneratedPool(new Set(existing.map((e) => e.toLowerCase())));
@@ -288,19 +283,19 @@ export function SetorView() {
     if (Object.keys(statusMap).length > 0) {
       setCheckStatusMap(statusMap);
     }
-    const storedTotp = getStoredTotpAccounts();
+    const storedTotp = getSharedTotpAccounts();
     if (storedTotp.length > 0) {
       setTotpAccounts(storedTotp);
     }
-  }, []);
-
-  const handleAddTotpAccount = (newAcc: TotpAccount) => {
-    setTotpAccounts((prev) => {
-      const next = [...prev.filter((a) => a.email.toLowerCase() !== newAcc.email.toLowerCase()), newAcc];
-      saveStoredTotpAccounts(next);
-      return next;
-    });
-  };
+    // Re-read when the user returns from 2fa.setorgmail.com: localStorage
+    // events do not fire across subdomains, focus/visibility does.
+    window.addEventListener("focus", reloadSharedTotpAccounts);
+    document.addEventListener("visibilitychange", reloadSharedTotpAccounts);
+    return () => {
+      window.removeEventListener("focus", reloadSharedTotpAccounts);
+      document.removeEventListener("visibilitychange", reloadSharedTotpAccounts);
+    };
+  }, [reloadSharedTotpAccounts]);
 
   // Sync submittedSet strictly with real database deposits so unsubmitted emails are never falsely blocked
   React.useEffect(() => {
@@ -323,7 +318,7 @@ export function SetorView() {
     const validCount = Math.max(1, Math.min(MAX_GENERATE_COUNT, count));
     const list = generateBatch(validCount, generatedPool);
     setGeneratedList(list);
-    saveStoredGeneratedGmails(list);
+    saveSharedGeneratedGmails(list);
     setGeneratedPool((prev) => {
       const next = new Set(prev);
       list.forEach((e) => next.add(e.toLowerCase()));
@@ -347,7 +342,7 @@ export function SetorView() {
     const combined = [...generatedList, ...newBatch];
 
     setGeneratedList(combined);
-    saveStoredGeneratedGmails(combined);
+    saveSharedGeneratedGmails(combined);
     setGeneratedPool((prev) => {
       const next = new Set(prev);
       newBatch.forEach((e) => next.add(e.toLowerCase()));
@@ -367,13 +362,13 @@ export function SetorView() {
     const removedEmail = generatedList[index]?.toLowerCase();
     setGeneratedList((prev) => {
       const next = prev.filter((_, i) => i !== index);
-      saveStoredGeneratedGmails(next);
+      saveSharedGeneratedGmails(next);
       return next;
     });
     if (removedEmail) {
       setTotpAccounts((prev) => {
         const next = prev.filter((a) => a.email.toLowerCase() !== removedEmail);
-        saveStoredTotpAccounts(next);
+        saveSharedTotpAccounts(next);
         return next;
       });
     }
@@ -473,7 +468,7 @@ export function SetorView() {
       let valid = 0;
       let notGen = 0;
 
-      const currentStored = typeof window !== "undefined" ? getStoredGeneratedGmails() : [];
+      const currentStored = typeof window !== "undefined" ? getSharedGeneratedGmails() : [];
       const historySet = typeof window !== "undefined" ? getStoredHistory() : new Set<string>();
       const combinedPool = new Set([
         ...Array.from(generatedPool).map((e) => e.toLowerCase()),
@@ -598,7 +593,7 @@ export function SetorView() {
     setHasCheckedSetoran(true);
     setSetoranCheckResults([]);
 
-    const currentStored = typeof window !== "undefined" ? getStoredGeneratedGmails() : [];
+    const currentStored = typeof window !== "undefined" ? getSharedGeneratedGmails() : [];
     const historySet = typeof window !== "undefined" ? getStoredHistory() : new Set<string>();
     const allGeneratedSet = new Set<string>([
       ...Array.from(generatedPool).map((e) => e.toLowerCase()),
@@ -847,7 +842,7 @@ export function SetorView() {
       lastHoverToastTime.current = now;
       if (hasCheckedSetoran && rawLiveCount > 0 && liveMissing2faCount > 0 && liveCount === 0) {
         toast.error("Wajib masukkan 2FA di kolom Winter 2FA dulu!", {
-          description: "Email sudah LIVE, silakan masukkan Secret Key 2FA pada kolom Winter 2FA - TOTP di bawah sebelum setor.",
+          description: "Email sudah LIVE, silakan masukkan Secret Key 2FA di 2fa.setorgmail.com sebelum setor.",
         });
         return;
       }
@@ -885,7 +880,7 @@ export function SetorView() {
     }
     if (rawLiveCount > 0 && liveCount === 0 && liveMissing2faCount > 0) {
       toast.error("Wajib masukkan 2FA di Winter 2FA terlebih dahulu!", {
-        description: "Masukkan Secret Key 2FA untuk email LIVE di kolom Winter 2FA - TOTP di bawah baru bisa setor.",
+        description: "Masukkan Secret Key 2FA untuk email LIVE di 2fa.setorgmail.com baru bisa setor.",
       });
       return;
     }
@@ -969,12 +964,12 @@ export function SetorView() {
         // Hapus email & 2FA yang berhasil disetor dari daftar Generate & Winter 2FA
         setGeneratedList((prev) => {
           const remaining = prev.filter((e) => !submittedEmailSet.has(e.toLowerCase()));
-          saveStoredGeneratedGmails(remaining);
+          saveSharedGeneratedGmails(remaining);
           return remaining;
         });
         setTotpAccounts((prev) => {
           const remaining = prev.filter((a) => !submittedEmailSet.has(a.email.toLowerCase()));
-          saveStoredTotpAccounts(remaining);
+          saveSharedTotpAccounts(remaining);
           return remaining;
         });
 
@@ -1254,8 +1249,8 @@ export function SetorView() {
 
                     const steps = [
                       { step: "1", label: "Generate", done: step1Done, targetId: "step-generate" },
-                      { step: "2", label: "Salin & Bikin", done: step2Done, targetId: "step-totp-2fa" },
-                      { step: "3", label: "Isi 2FA", done: step3Done, targetId: "step-totp-2fa" },
+                      { step: "2", label: "Salin & Bikin", done: step2Done, targetId: "step-2fa-link" },
+                      { step: "3", label: "Isi 2FA", done: step3Done, targetId: "step-2fa-link" },
                       { step: "4", label: "Setor", done: step4Done, targetId: "step-submit-setor" },
                     ];
 
@@ -1449,13 +1444,13 @@ export function SetorView() {
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       document
-                                        .getElementById("step-totp-2fa")
+                                        .getElementById("step-2fa-link")
                                         ?.scrollIntoView({ behavior: "smooth", block: "center" });
                                     }}
                                     title={
                                       totpByEmail.has(lower)
                                         ? "Secret Key 2FA sudah diisi"
-                                        : "Klik untuk isi Secret Key 2FA di bawah"
+                                        : "Klik untuk isi Secret Key 2FA di 2fa.setorgmail.com"
                                     }
                                     className={cn(
                                       "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.65rem] font-bold border transition-colors cursor-pointer",
@@ -1560,7 +1555,7 @@ export function SetorView() {
           </div>
         </Reveal>
 
-        {/* 2. Form Kolom Setoran dengan Checker & Winter 2FA Terintegrasi */}
+        {/* 2. Form Kolom Setoran (Winter 2FA kini di 2fa.setorgmail.com) */}
         <Reveal delay={60} className="relative z-30">
           <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl overflow-visible">
             {/* Header Kolom Checker & Setoran */}
@@ -1836,7 +1831,7 @@ export function SetorView() {
                 {liveMissing2faCount > 0 && (
                   <p className="mt-2 text-[0.72rem] text-amber-300 bg-amber-950/40 rounded-xl p-2.5 border border-amber-500/30 leading-relaxed">
                     ⚠️ <strong>Wajib masukkan Secret Key 2FA terlebih dahulu</strong> di kolom{" "}
-                    <strong>Winter 2FA - TOTP</strong> di bawah untuk email yang LIVE sebelum mengirim setoran.
+                    <strong>Winter 2FA - TOTP</strong> di 2fa.setorgmail.com untuk email yang LIVE sebelum mengirim setoran.
                   </p>
                 )}
 
@@ -1867,15 +1862,66 @@ export function SetorView() {
               </div>
             )}
 
-            {/* Winter 2FA - TOTP di dalam Kolom Setoran (di bawah Kolom Checker) */}
-            <div id="step-totp-2fa" className="scroll-mt-20 mt-4 pt-4 border-t border-white/10">
-              <TotpGeneratorCard
-                embedded
-                mode={depositMode}
-                candidateEmails={totpCandidateEmails}
-                accounts={totpAccounts}
-                onAddAccount={handleAddTotpAccount}
-              />
+            {/* Winter 2FA - TOTP kini tinggal di 2fa.setorgmail.com */}
+            <div id="step-2fa-link" className="scroll-mt-20 mt-4 pt-4 border-t border-white/10">
+              <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-r from-indigo-950/55 via-[#121217]/90 to-violet-950/40 p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30">
+                      <Shield className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-white tracking-tight leading-none">
+                        Winter 2FA - TOTP
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 mt-1">
+                        Winter 2FA kini di{" "}
+                        <span className="font-mono font-bold text-indigo-300">2fa.setorgmail.com</span>
+                        {totpCandidateEmails.length > 0 ? (
+                          <>
+                            {" "}·{" "}
+                            {
+                              totpCandidateEmails.filter((em) =>
+                                totpByEmail.has(em.toLowerCase())
+                              ).length
+                            }{" "}
+                            / {totpCandidateEmails.length} 2FA Terisi
+                          </>
+                        ) : (
+                          " · Isi Secret Key 2FA dari Google sebelum setor."
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={reloadSharedTotpAccounts}
+                      title="Segarkan daftar 2FA dari 2fa.setorgmail.com"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/5 hover:border-white/20 transition-all active:scale-[0.99] cursor-pointer"
+                    >
+                      <RefreshCw className="size-3.5" />
+                      <span>Segarkan</span>
+                    </button>
+                    <a
+                      href={WINTER_2FA_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-md shadow-indigo-500/25 transition-all active:scale-[0.99]"
+                    >
+                      <span>Buka Winter 2FA</span>
+                      <ExternalLink className="size-3.5" />
+                    </a>
+                  </div>
+                </div>
+                {liveMissing2faCount > 0 && (
+                  <p className="mt-2.5 text-[0.72rem] text-amber-300 bg-amber-950/40 rounded-xl p-2.5 border border-amber-500/30 leading-relaxed">
+                    ⚠️ <strong>{liveMissing2faCount} email LIVE belum ada 2FA.</strong>{" "}
+                    Buka 2fa.setorgmail.com, isi Secret Key 2FA-nya, lalu kembali ke sini
+                    dan klik Segarkan sebelum mengirim setoran.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Bottom Row under Textarea */}
@@ -1937,7 +1983,7 @@ export function SetorView() {
 
                 <p className="mt-0.5 text-[0.75rem] text-zinc-400 font-medium">
                   {!hasCheckedSetoran
-                    ? "Wajib isi 2FA & klik 'Cek Status' sebelum menyetor untuk memvalidasi akun LIVE."
+                    ? "Wajib isi 2FA di 2fa.setorgmail.com & klik 'Cek Status' sebelum menyetor untuk memvalidasi akun LIVE."
                     : "Estimasi pengecekan 12-24 jam."}
                 </p>
               </div>

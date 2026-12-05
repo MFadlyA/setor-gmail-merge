@@ -192,6 +192,14 @@ export async function proxy(req: NextRequest) {
     isCheckerHost && pathname === "/" ? req.nextUrl.clone() : null;
   if (checkerRootUrl) checkerRootUrl.pathname = "/checker";
 
+  // 2fa.setorgmail.com serves Winter 2FA at its root, mirroring checker:
+  // rewrite "/" to "/2fa" (query string preserved). Other paths on the
+  // subdomain behave exactly as on the main site.
+  const isTwoFaHost = rawHost === "2fa.setorgmail.com";
+  const twoFaRootUrl =
+    isTwoFaHost && pathname === "/" ? req.nextUrl.clone() : null;
+  if (twoFaRootUrl) twoFaRootUrl.pathname = "/2fa";
+
   // Redirect legacy /admin/login directly to standard /login
   if (pathname === "/admin/login" || pathname.startsWith("/admin/login")) {
     const loginUrl = new URL("/login", req.url);
@@ -313,8 +321,9 @@ export async function proxy(req: NextRequest) {
     requestHeaders.set("authorization", `Bearer ${refreshedSession.accessToken}`);
   }
 
-  const response = checkerRootUrl
-    ? NextResponse.rewrite(checkerRootUrl, {
+  const subdomainRootUrl = checkerRootUrl ?? twoFaRootUrl;
+  const response = subdomainRootUrl
+    ? NextResponse.rewrite(subdomainRootUrl, {
         request: {
           headers: requestHeaders,
         },

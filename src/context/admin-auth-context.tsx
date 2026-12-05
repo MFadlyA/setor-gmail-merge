@@ -8,6 +8,7 @@ import {
   fetchClientSession,
   subscribeClientSession,
 } from "@/lib/supabase/session-bridge";
+import { clearSharedTotpAccounts } from "@/lib/totp-shared";
 
 export interface AdminProfile {
   id: string;
@@ -149,7 +150,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       setIsAdmin(false);
       if (typeof window !== "undefined") {
         try {
-          localStorage.removeItem("setorgmail_totp_accounts_v2");
+          clearSharedTotpAccounts();
         } catch {}
         window.location.href = "/login";
       }

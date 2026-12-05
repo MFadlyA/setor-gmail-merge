@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { UserProfileProvider, useUserProfile } from "@/context/user-profile-context";
 
-const PUBLIC_ROUTES = ["/login", "/auth/callback"];
+const PUBLIC_ROUTES = ["/login", "/auth/callback", "/2fa"];
 
 function MaintenanceBanner() {
   const { siteConfig } = useUserProfile();

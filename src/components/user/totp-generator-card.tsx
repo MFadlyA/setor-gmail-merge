@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Mail,
   PlayCircle,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SeekableVideoPlayer } from "./seekable-video-player";
@@ -23,7 +24,13 @@ import {
 } from "@/lib/totp";
 import { isValidStrictGmail } from "@/lib/security";
 
-function TotpAccountTile({ account }: { account: TotpAccount }) {
+function TotpAccountTile({
+  account,
+  onRemove,
+}: {
+  account: TotpAccount;
+  onRemove?: () => void;
+}) {
   const [code, setCode] = React.useState("------");
   const [remaining, setRemaining] = React.useState(30);
   const [copied, setCopied] = React.useState(false);
@@ -74,10 +81,21 @@ function TotpAccountTile({ account }: { account: TotpAccount }) {
           : "border-white/10 hover:border-indigo-500/40"
       }`}
     >
-      <div className="mb-1.5">
-        <h4 className="font-mono font-bold text-white truncate text-xs sm:text-sm leading-tight">
+      <div className="mb-1.5 flex items-start justify-between gap-2">
+        <h4 className="font-mono font-bold text-white truncate text-xs sm:text-sm leading-tight min-w-0">
           {account.email}
         </h4>
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            title="Hapus 2FA ini"
+            aria-label={`Hapus 2FA ${account.email}`}
+            className="shrink-0 rounded-lg p-1 text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2 my-1">
@@ -214,7 +232,10 @@ interface TotpGeneratorCardProps {
   candidateEmails: string[];
   accounts: TotpAccount[];
   onAddAccount: (account: TotpAccount) => void;
+  onRemoveAccount?: (email: string) => void;
   embedded?: boolean;
+  /** Override the subtitle shown under "Winter 2FA - TOTP". */
+  description?: string;
 }
 
 export function TotpGeneratorCard({
@@ -222,7 +243,9 @@ export function TotpGeneratorCard({
   candidateEmails,
   accounts,
   onAddAccount,
+  onRemoveAccount,
   embedded = false,
+  description,
 }: TotpGeneratorCardProps) {
   const [selectedEmail, setSelectedEmail] = React.useState("");
   const [manualEmailInput, setManualEmailInput] = React.useState("");
@@ -341,9 +364,10 @@ export function TotpGeneratorCard({
               Winter 2FA - TOTP
             </h3>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              {mode === "fresh"
-                ? "Pilih email hasil generate dan masukkan Secret Key 2FA dari Google sebelum setor."
-                : "Wajib masukkan Secret Key 2FA dari Google untuk setiap email lama sebelum setor."}
+              {description ||
+                (mode === "fresh"
+                  ? "Pilih email hasil generate dan masukkan Secret Key 2FA dari Google sebelum setor."
+                  : "Wajib masukkan Secret Key 2FA dari Google untuk setiap email lama sebelum setor.")}
             </p>
           </div>
         </div>
@@ -454,7 +478,13 @@ export function TotpGeneratorCard({
       {visibleAccounts.length > 0 && (
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {visibleAccounts.map((acc) => (
-            <TotpAccountTile key={acc.id} account={acc} />
+            <TotpAccountTile
+              key={acc.id}
+              account={acc}
+              onRemove={
+                onRemoveAccount ? () => onRemoveAccount(acc.email) : undefined
+              }
+            />
           ))}
         </div>
       )}
