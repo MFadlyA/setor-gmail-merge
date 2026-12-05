@@ -121,7 +121,8 @@ export async function GET(req: NextRequest) {
         refreshToken: String(sbJson.refresh_token),
         expiresIn: typeof sbJson.expires_in === "number" ? sbJson.expires_in : undefined,
       },
-      isHttps
+      isHttps,
+      req.headers.get("host") || req.nextUrl.hostname
     );
 
     const userEmail = (sbJson?.user?.email || "").toLowerCase().trim();

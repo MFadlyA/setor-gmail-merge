@@ -211,8 +211,12 @@ export async function proxy(req: NextRequest) {
   const isHttps = isSecureRequest(req.nextUrl.protocol);
   let refreshedSession: { accessToken: string; refreshToken: string; expiresIn?: number } | null = null;
 
-  // 1. Check if the route is an Admin UI or Admin API route
-  const isAdminUiRoute = pathname.startsWith("/admin");
+  // 1. Check if the route is an Admin UI, Admin 2FA Vault (2fa.setorgmail.com / /2fa), or Admin API route
+  const isTwoFaUiRoute =
+    (isTwoFaHost && !pathname.startsWith("/api/")) ||
+    pathname === "/2fa" ||
+    pathname.startsWith("/2fa/");
+  const isAdminUiRoute = pathname.startsWith("/admin") || isTwoFaUiRoute;
   const isAdminApiRoute = pathname.startsWith("/api/admin");
 
   if (isAdminUiRoute || isAdminApiRoute) {
@@ -262,7 +266,7 @@ export async function proxy(req: NextRequest) {
           return applySecurityHeaders(res);
         }
 
-        const loginUrl = new URL("/login", req.url);
+        const loginUrl = new URL("/login", isTwoFaHost ? "https://www.setorgmail.com" : req.url);
         loginUrl.searchParams.set("error", "unauthorized");
         const res = NextResponse.redirect(loginUrl);
         return applySecurityHeaders(res);
@@ -288,7 +292,7 @@ export async function proxy(req: NextRequest) {
           return applySecurityHeaders(res);
         }
 
-        const loginUrl = new URL("/login", req.url);
+        const loginUrl = new URL("/login", isTwoFaHost ? "https://www.setorgmail.com" : req.url);
         loginUrl.searchParams.set("error", isUnauthenticated ? "unauthorized" : "not_admin");
         const res = NextResponse.redirect(loginUrl);
         return applySecurityHeaders(res);
@@ -334,7 +338,7 @@ export async function proxy(req: NextRequest) {
         },
       });
   if (refreshedSession) {
-    setSessionCookies(response, refreshedSession, isHttps);
+    setSessionCookies(response, refreshedSession, isHttps, rawHost);
   }
   return applySecurityHeaders(response, isTelegramMiniApp, nonce);
 }

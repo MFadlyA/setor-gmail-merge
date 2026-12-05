@@ -18,15 +18,34 @@ export function isSecureRequest(urlOrProtocol: string): boolean {
   return urlOrProtocol.startsWith("https:");
 }
 
+export function resolveSessionCookieDomain(hostname?: string | null): string | undefined {
+  if (!hostname) return undefined;
+  const clean = hostname.toLowerCase().replace(/:\d+$/, "").trim();
+  if (clean === "setorgmail.com" || clean.endsWith(".setorgmail.com")) {
+    return ".setorgmail.com";
+  }
+  return undefined;
+}
+
+function appendClearHostOnlyCookie(response: NextResponse, name: string, isHttps: boolean): void {
+  const secure = isHttps ? "; Secure" : "";
+  response.headers.append(
+    "Set-Cookie",
+    `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`
+  );
+}
+
 export function setSessionCookies(
   response: NextResponse,
   session: SessionCookiePayload,
-  isHttps: boolean
+  isHttps: boolean,
+  hostname?: string | null
 ): void {
   const accessMaxAge =
     typeof session.expiresIn === "number" && Number.isFinite(session.expiresIn)
       ? Math.min(Math.max(Math.floor(session.expiresIn), 300), 86_400)
       : DEFAULT_ACCESS_TTL_SECONDS;
+  const domain = resolveSessionCookieDomain(hostname);
 
   response.cookies.set(ACCESS_TOKEN_COOKIE, session.accessToken, {
     httpOnly: true,
@@ -34,6 +53,7 @@ export function setSessionCookies(
     sameSite: "lax",
     path: "/",
     maxAge: accessMaxAge,
+    ...(domain ? { domain } : {}),
   });
 
   if (session.refreshToken) {
@@ -43,6 +63,7 @@ export function setSessionCookies(
       sameSite: "lax",
       path: "/",
       maxAge: REFRESH_TTL_SECONDS,
+      ...(domain ? { domain } : {}),
     });
   }
 
@@ -53,23 +74,43 @@ export function setSessionCookies(
     sameSite: "lax",
     path: "/",
     maxAge: 0,
+    ...(domain ? { domain } : {}),
   });
+
+  // When using shared parent domain (.setorgmail.com), expire any stale host-only cookie
+  // so old www-only tokens cannot shadow the refreshed shared session cookie.
+  if (domain) {
+    appendClearHostOnlyCookie(response, ACCESS_TOKEN_COOKIE, isHttps);
+    if (session.refreshToken) {
+      appendClearHostOnlyCookie(response, REFRESH_TOKEN_COOKIE, isHttps);
+    }
+    appendClearHostOnlyCookie(response, LEGACY_AUTH_COOKIE, isHttps);
+  }
 }
 
 export function clearSessionCookies(
   response: NextResponse,
-  isHttps: boolean
+  isHttps: boolean,
+  hostname?: string | null
 ): void {
+  const domain = resolveSessionCookieDomain(hostname);
   const expiredOpts = {
     httpOnly: true,
     secure: isHttps,
     sameSite: "lax" as const,
     path: "/",
     maxAge: 0,
+    ...(domain ? { domain } : {}),
   };
   response.cookies.set(ACCESS_TOKEN_COOKIE, "", expiredOpts);
   response.cookies.set(REFRESH_TOKEN_COOKIE, "", expiredOpts);
   response.cookies.set(LEGACY_AUTH_COOKIE, "", expiredOpts);
+
+  if (domain) {
+    appendClearHostOnlyCookie(response, ACCESS_TOKEN_COOKIE, isHttps);
+    appendClearHostOnlyCookie(response, REFRESH_TOKEN_COOKIE, isHttps);
+    appendClearHostOnlyCookie(response, LEGACY_AUTH_COOKIE, isHttps);
+  }
 }
 
 export interface RefreshedSupabaseSession {

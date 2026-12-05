@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { UserProfileProvider, useUserProfile } from "@/context/user-profile-context";
 
-const PUBLIC_ROUTES = ["/login", "/auth/callback", "/2fa"];
+const PUBLIC_ROUTES = ["/login", "/auth/callback"];
 
 function MaintenanceBanner() {
   const { siteConfig } = useUserProfile();
@@ -39,7 +39,7 @@ function MaintenanceBanner() {
  */
 export function AppChrome({
   children,
-  hideNavOn = ["/login", "/auth/callback"],
+  hideNavOn = ["/login", "/auth/callback", "/2fa"],
 }: {
   children: React.ReactNode;
   hideNavOn?: string[];
@@ -47,6 +47,13 @@ export function AppChrome({
   const pathname = usePathname();
   const router = useRouter();
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean | null>(null);
+  const [isTwoFaHost, setIsTwoFaHost] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsTwoFaHost(window.location.hostname.toLowerCase() === "2fa.setorgmail.com");
+    }
+  }, []);
 
   React.useEffect(() => {
     let active = true;
@@ -93,8 +100,9 @@ export function AppChrome({
     }
   }, [isAuthenticated, pathname, router]);
 
-  // Hide nav on auth routes or homepage when not authenticated
+  // Hide nav on auth routes, admin 2FA vault subdomain, or homepage when not authenticated
   const isAuthScreen =
+    isTwoFaHost ||
     hideNavOn.some((route) => pathname.startsWith(route)) ||
     (pathname === "/" && isAuthenticated !== true);
 

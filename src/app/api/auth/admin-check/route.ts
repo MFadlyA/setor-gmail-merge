@@ -144,10 +144,17 @@ export async function POST(req: NextRequest) {
     );
 
     const isHttps = isSecureRequest(req.nextUrl.protocol);
+    const reqHost = req.headers.get("host") || req.nextUrl.hostname;
     if (refreshedTokens) {
-      setSessionCookies(response, refreshedTokens, isHttps);
-    } else if (isAdmin && !req.cookies.get(ACCESS_TOKEN_COOKIE)?.value) {
-      setSessionCookies(response, { accessToken: token }, isHttps);
+      setSessionCookies(response, refreshedTokens, isHttps, reqHost);
+    } else if (isAdmin) {
+      const existingRefresh = req.cookies.get(REFRESH_TOKEN_COOKIE)?.value || null;
+      setSessionCookies(
+        response,
+        { accessToken: token, refreshToken: existingRefresh },
+        isHttps,
+        reqHost
+      );
     }
 
     return response;

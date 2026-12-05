@@ -15,6 +15,11 @@ export function BottomNav() {
   const pathname = usePathname();
   const setorActive = isActive(pathname, "/setor");
 
+  // Tidak perlu menampilkan tombol floating Setor Gmail saat user sudah berada di tab Setor
+  if (setorActive) {
+    return null;
+  }
+
   return (
     <nav
       aria-label="Navigasi utama"

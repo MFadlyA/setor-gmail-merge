@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
             { authenticated: false, user: null, accessToken: null },
             { headers: { "Cache-Control": "private, no-store" } }
           );
-          clearSessionCookies(bannedRes, isHttps);
+          clearSessionCookies(bannedRes, isHttps, req.headers.get("host") || req.nextUrl.hostname);
           return bannedRes;
         }
         return NextResponse.json(
@@ -87,7 +87,8 @@ export async function GET(req: NextRequest) {
           refreshToken: refreshed.refreshToken,
           expiresIn: refreshed.expiresIn,
         },
-        isHttps
+        isHttps,
+        req.headers.get("host") || req.nextUrl.hostname
       );
       return res;
     }
@@ -98,7 +99,7 @@ export async function GET(req: NextRequest) {
     { headers: { "Cache-Control": "private, no-store" } }
   );
   if (accessToken || refreshToken) {
-    clearSessionCookies(unauthRes, isHttps);
+    clearSessionCookies(unauthRes, isHttps, req.headers.get("host") || req.nextUrl.hostname);
   }
   return unauthRes;
 }
@@ -211,7 +212,8 @@ export async function POST(req: NextRequest) {
           refreshToken: String(sbJson.refresh_token),
           expiresIn: typeof sbJson.expires_in === "number" ? sbJson.expires_in : undefined,
         },
-        isHttps
+        isHttps,
+        req.headers.get("host") || req.nextUrl.hostname
       );
       return res;
     } catch {
@@ -260,7 +262,12 @@ export async function POST(req: NextRequest) {
       },
       { headers: { "Cache-Control": "private, no-store" } }
     );
-    setSessionCookies(res, { accessToken, refreshToken }, isHttps);
+    setSessionCookies(
+      res,
+      { accessToken, refreshToken },
+      isHttps,
+      req.headers.get("host") || req.nextUrl.hostname
+    );
     return res;
   }
 

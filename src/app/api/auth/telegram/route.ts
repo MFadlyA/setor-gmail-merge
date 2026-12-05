@@ -215,7 +215,8 @@ async function processTelegramAuth(
         accessToken: session.accessToken,
         refreshToken: session.refreshToken,
       },
-      isHttps
+      isHttps,
+      req.headers.get("host") || req.nextUrl.hostname
     );
     return redirectRes;
   }
@@ -233,7 +234,8 @@ async function processTelegramAuth(
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
     },
-    isHttps
+    isHttps,
+    req.headers.get("host") || req.nextUrl.hostname
   );
   return jsonRes;
 }

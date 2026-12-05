@@ -9,6 +9,8 @@ import {
   ShieldCheck,
   Settings,
   ScrollText,
+  KeyRound,
+  ExternalLink,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 
@@ -181,7 +183,20 @@ export function Header() {
               </span>
             </div>
 
-            {/* 4. (Logo) Audit Log */}
+            {/* 4. Winter 2FA Vault (2fa.setorgmail.com) */}
+            <a
+              href="https://2fa.setorgmail.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-semibold transition-all shrink-0 bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-500/25 hover:text-white"
+              title="Buka Winter 2FA Vault (2fa.setorgmail.com)"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>2FA</span>
+              <ExternalLink className="w-3 h-3 hidden sm:inline opacity-75" />
+            </a>
+
+            {/* 5. (Logo) Audit Log */}
             <Link
               href="/admin/audit-logs"
               className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-semibold transition-all shrink-0 ${

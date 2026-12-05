@@ -26,7 +26,6 @@ import { SETOR_LATEST_GENERATED_KEY } from "@/lib/generated-storage";
  */
 
 export const TOTP_STORAGE_KEY = "setorgmail_totp_accounts_v2";
-const SHARED_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 hari
 
 function sharedCookieDomain(): string | null {
   if (typeof window === "undefined") return null;
@@ -49,17 +48,6 @@ function readCookie(name: string): string | null {
     }
   } catch {}
   return null;
-}
-
-function writeCookie(name: string, value: string): void {
-  if (typeof document === "undefined") return;
-  try {
-    const domain = sharedCookieDomain();
-    const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie =
-      `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${SHARED_COOKIE_MAX_AGE_SECONDS}; SameSite=Lax${secure}` +
-      (domain ? `; Domain=${domain}` : "");
-  } catch {}
 }
 
 export function deleteSharedCookie(name: string): void {
@@ -116,7 +104,8 @@ export function saveSharedTotpAccounts(list: TotpAccount[]): void {
   try {
     localStorage.setItem(TOTP_STORAGE_KEY, JSON.stringify(clean));
   } catch {}
-  writeCookie(TOTP_STORAGE_KEY, JSON.stringify(clean));
+  // Expire any legacy cross-subdomain cookie so user secrets stay out of HTTP cookie headers
+  deleteSharedCookie(TOTP_STORAGE_KEY);
 }
 
 export function clearSharedTotpAccounts(): void {
@@ -163,7 +152,7 @@ export function saveSharedGeneratedGmails(emails: string[]): void {
   try {
     localStorage.setItem(SETOR_LATEST_GENERATED_KEY, JSON.stringify(emails));
   } catch {}
-  writeCookie(SETOR_LATEST_GENERATED_KEY, JSON.stringify(emails));
+  deleteSharedCookie(SETOR_LATEST_GENERATED_KEY);
 }
 
 export function clearSharedGeneratedGmails(): void {

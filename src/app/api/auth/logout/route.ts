@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
     { success: true },
     { headers: { "Cache-Control": "private, no-store" } }
   );
-  clearSessionCookies(res, isHttps);
+  clearSessionCookies(res, isHttps, req.headers.get("host") || req.nextUrl.hostname);
 
   return res;
 }

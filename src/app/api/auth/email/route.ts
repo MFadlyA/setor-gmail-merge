@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const { action, email, password, name, token } = body || {};
   if (!["login", "register"].includes(action) || typeof email !== "string" || typeof password !== "string" ||
-      !email.trim() || !password || (action === "register" && (typeof name !== "string" || !name.trim())))
+    !email.trim() || !password || (action === "register" && (typeof name !== "string" || !name.trim())))
     return reject("Lengkapi data akun.", 400);
   const turnstile = await verifyTurnstileToken({
     token,
@@ -62,9 +62,9 @@ export async function POST(req: NextRequest) {
         authenticated: Boolean(session),
         user: data.user
           ? {
-              id: data.user.id,
-              email: data.user.email || null,
-            }
+            id: data.user.id,
+            email: data.user.email || null,
+          }
           : null,
         accessToken: session ? session.access_token : null,
       },
@@ -79,7 +79,8 @@ export async function POST(req: NextRequest) {
           refreshToken: session.refresh_token,
           expiresIn: session.expires_in,
         },
-        isSecureRequest(req.nextUrl.protocol)
+        isSecureRequest(req.nextUrl.protocol),
+        req.headers.get("host") || req.nextUrl.hostname
       );
     }
 
