@@ -93,6 +93,11 @@ export function AppChrome({
     if (isAuthenticated === false) {
       const isPublic = PUBLIC_ROUTES.some((r) => pathname.startsWith(r)) || pathname === "/";
       if (!isPublic) {
+        const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+        if (host === "checker.setorgmail.com" || host === "2fa.setorgmail.com") {
+          window.location.replace("https://www.setorgmail.com/login");
+          return;
+        }
         router.replace("/login");
       }
     } else if (isAuthenticated === true && pathname === "/login") {

@@ -200,6 +200,22 @@ export async function proxy(req: NextRequest) {
     isTwoFaHost && pathname === "/" ? req.nextUrl.clone() : null;
   if (twoFaRootUrl) twoFaRootUrl.pathname = "/2fa";
 
+  // Redirect /login (and /admin/login) on subdomains to canonical www.setorgmail.com/login
+  // so Cloudflare Turnstile, Google OAuth, and Telegram Login always run on the registered host.
+  if (
+    (isCheckerHost || isTwoFaHost) &&
+    (pathname === "/login" ||
+      pathname.startsWith("/login/") ||
+      pathname === "/admin/login" ||
+      pathname.startsWith("/admin/login/"))
+  ) {
+    const canonicalLogin = new URL(
+      `/login${req.nextUrl.search}`,
+      "https://www.setorgmail.com"
+    );
+    return applySecurityHeaders(NextResponse.redirect(canonicalLogin, 307));
+  }
+
   // Redirect legacy /admin/login directly to standard /login
   if (pathname === "/admin/login" || pathname.startsWith("/admin/login")) {
     const loginUrl = new URL("/login", req.url);
@@ -328,15 +344,15 @@ export async function proxy(req: NextRequest) {
   const subdomainRootUrl = checkerRootUrl ?? twoFaRootUrl;
   const response = subdomainRootUrl
     ? NextResponse.rewrite(subdomainRootUrl, {
-        request: {
-          headers: requestHeaders,
-        },
-      })
+      request: {
+        headers: requestHeaders,
+      },
+    })
     : NextResponse.next({
-        request: {
-          headers: requestHeaders,
-        },
-      });
+      request: {
+        headers: requestHeaders,
+      },
+    });
   if (refreshedSession) {
     setSessionCookies(response, refreshedSession, isHttps, rawHost);
   }
