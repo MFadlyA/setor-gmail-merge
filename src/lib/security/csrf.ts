@@ -4,6 +4,8 @@ const ALLOWED_ORIGINS = [
   "https://setorgmail.com",
   "https://www.setorgmail.com",
   "https://admin.setorgmail.com",
+  "https://checker.setorgmail.com",
+  "https://2fa.setorgmail.com",
   ...(process.env.NODE_ENV !== "production"
     ? ["http://localhost:3000", "http://127.0.0.1:3000"]
     : []),

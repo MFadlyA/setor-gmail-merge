@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminAuth } from "@/lib/security/auth-guard";
+import { validateCsrf } from "@/lib/security/csrf";
+import { getClientIp } from "@/lib/security/rate-limiter";
 import { logAuditEvent } from "@/lib/security/audit-logger";
 import {
   decryptCredential,
@@ -10,12 +12,76 @@ import {
 import { isValidStrictGmail } from "@/lib/security";
 import { isValidBase32Secret, normalizeSecret } from "@/lib/totp";
 import {
+  VAULT_SESSION_COOKIE,
+  verifyVaultSessionToken,
+} from "@/lib/security/vault-auth";
+import {
   readVaultEntries,
   writeVaultEntries,
   type StoredVaultEntry,
 } from "@/lib/security/totp-vault-store";
 
 export const dynamic = "force-dynamic";
+
+interface VaultAuthContext {
+  authorized: true;
+  authMode: "admin" | "vault";
+  actorId?: string;
+  actorEmail?: string | null;
+  clientIp: string;
+  country: string | null;
+}
+
+async function authorizeVaultRequest(
+  req: NextRequest
+): Promise<VaultAuthContext | { authorized: false; response: NextResponse }> {
+  const adminAuth = await requireAdminAuth(req);
+  if (adminAuth.authorized) {
+    return {
+      authorized: true,
+      authMode: "admin",
+      actorId: adminAuth.user?.id,
+      actorEmail: adminAuth.user?.email || null,
+      clientIp: adminAuth.clientIp,
+      country: adminAuth.country,
+    };
+  }
+
+  // Secondary unlock path: signed host-only Vault password session cookie
+  const vaultToken = req.cookies.get(VAULT_SESSION_COOKIE)?.value;
+  if (await verifyVaultSessionToken(vaultToken)) {
+    const method = req.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      const csrf = validateCsrf(req, { requireOrigin: true });
+      if (!csrf.valid) {
+        return {
+          authorized: false,
+          response: NextResponse.json(
+            { success: false, error: "Validasi keamanan permintaan gagal." },
+            { status: 403, headers: { "Cache-Control": "no-store" } }
+          ),
+        };
+      }
+    }
+    return {
+      authorized: true,
+      authMode: "vault",
+      actorEmail: "vault-session",
+      clientIp: getClientIp(req),
+      country: req.headers.get("cf-ipcountry") || null,
+    };
+  }
+
+  return {
+    authorized: false,
+    response:
+      adminAuth.response ||
+      NextResponse.json(
+        { success: false, error: "Akses ditolak: Khusus Admin." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      ),
+  };
+}
 
 const PAGE_SIZE = 1000;
 const MAX_FETCH_PAGES = 20;
@@ -68,8 +134,8 @@ interface AdminVaultTotpItem {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdminAuth(req);
-  if (!auth.authorized) return auth.response!;
+  const auth = await authorizeVaultRequest(req);
+  if (!auth.authorized) return auth.response;
 
   try {
     const [deposits, credentials, vaultEntries] = await Promise.all([
@@ -163,12 +229,13 @@ export async function GET(req: NextRequest) {
     await logAuditEvent({
       event: "ADMIN_CREDENTIAL_ACCESS",
       severity: "INFO",
-      actorId: auth.user?.id,
-      actorEmail: auth.user?.email,
+      actorId: auth.actorId,
+      actorEmail: auth.actorEmail || undefined,
       ip: auth.clientIp,
       country: auth.country,
       details: {
         action: "LIST_TOTP_VAULT",
+        authMode: auth.authMode,
         count: accounts.length,
         decryptErrors,
       },
@@ -177,7 +244,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        adminEmail: auth.user?.email || null,
+        authMode: auth.authMode,
+        adminEmail: auth.authMode === "admin" ? auth.actorEmail || null : "Vault Session",
         count: accounts.length,
         decryptErrors,
         accounts,
@@ -197,8 +265,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdminAuth(req);
-  if (!auth.authorized) return auth.response!;
+  const auth = await authorizeVaultRequest(req);
+  if (!auth.authorized) return auth.response;
 
   if (!isCredentialEncryptionConfigured()) {
     return NextResponse.json(
@@ -234,7 +302,7 @@ export async function POST(req: NextRequest) {
       {
         email,
         secret_enc: encrypted,
-        added_by: auth.user?.email || auth.user?.id || "admin",
+        added_by: auth.actorEmail || auth.actorId || "admin",
         source: "admin_manual",
         updated_at: nowIso,
       },
@@ -273,8 +341,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = await requireAdminAuth(req);
-  if (!auth.authorized) return auth.response!;
+  const auth = await authorizeVaultRequest(req);
+  if (!auth.authorized) return auth.response;
 
   try {
     const body = await req.json().catch(() => null);

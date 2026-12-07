@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   KeyRound,
+  Lock,
   Mail,
   Plus,
   RefreshCw,
@@ -268,11 +269,18 @@ function LiveOtpCard({
 export function TwoFaView() {
   const [accounts, setAccounts] = React.useState<VaultAccount[]>([]);
   const [adminEmail, setAdminEmail] = React.useState<string | null>(null);
+  const [authMode, setAuthMode] = React.useState<"admin" | "vault" | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
+
+  // Vault password unlock state (when unauthenticated)
+  const [showVaultInput, setShowVaultInput] = React.useState(false);
+  const [vaultPassword, setVaultPassword] = React.useState("");
+  const [isUnlockingVault, setIsUnlockingVault] = React.useState(false);
+  const [vaultUnlockError, setVaultUnlockError] = React.useState<string | null>(null);
 
   // Optional admin manual add form
   const [showManualForm, setShowManualForm] = React.useState(false);
@@ -286,6 +294,7 @@ export function TwoFaView() {
       const res = await adminFetch("/api/admin/totp-accounts", { cache: "no-store" });
       if (res.status === 401 || res.status === 403) {
         setAuthError("Halaman ini khusus Admin (komangabiw@gmail.com).");
+        setAuthMode(null);
         setAccounts([]);
         return;
       }
@@ -297,6 +306,7 @@ export function TwoFaView() {
         return;
       }
       setAuthError(null);
+      setAuthMode(data.authMode === "vault" ? "vault" : "admin");
       setAdminEmail(data.adminEmail || null);
       setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
     } catch {
@@ -309,13 +319,63 @@ export function TwoFaView() {
     }
   }, []);
 
+  const handleUnlockVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultPassword || isUnlockingVault) return;
+    setIsUnlockingVault(true);
+    setVaultUnlockError(null);
+    try {
+      const res = await fetch("/api/2fa/vault-unlock", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({ password: vaultPassword }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setVaultUnlockError(data?.error || "Password vault salah.");
+        setVaultPassword("");
+        return;
+      }
+      setVaultPassword("");
+      setShowVaultInput(false);
+      toast.success("Vault berhasil dibuka.");
+      await loadVault(false);
+    } catch {
+      setVaultUnlockError("Gagal menghubungi server. Coba lagi.");
+    } finally {
+      setIsUnlockingVault(false);
+    }
+  };
+
+  const handleLockVault = async () => {
+    try {
+      await fetch("/api/2fa/vault-unlock", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+    } catch {}
+    setAuthMode(null);
+    setAccounts([]);
+    setAuthError("Vault dikunci. Masuk sebagai Admin atau buka ulang Vault.");
+    toast.info("Vault dikunci.");
+  };
+
   React.useEffect(() => {
     void loadVault(false);
+  }, [loadVault]);
+
+  React.useEffect(() => {
+    if (authError) return;
     const interval = window.setInterval(() => {
       void loadVault(true);
     }, 20_000);
     return () => window.clearInterval(interval);
-  }, [loadVault]);
+  }, [loadVault, authError]);
 
   const handleAddManual = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,20 +457,85 @@ export function TwoFaView() {
   if (authError) {
     return (
       <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-[#12131c] p-6 text-center shadow-2xl space-y-4">
-          <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
+        <div className="w-full max-w-md rounded-3xl border border-white/12 bg-gradient-to-b from-[#151824] via-[#11131c] to-[#0c0d14] p-6 text-center shadow-2xl space-y-4">
+          <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-400 shadow-lg shadow-indigo-500/15">
             <ShieldAlert className="size-6" />
           </div>
           <div>
-            <h1 className="text-lg font-extrabold text-white">Akses Dibatasi</h1>
+            <h1 className="text-lg font-extrabold text-white tracking-tight">
+              Winter 2FA Vault
+            </h1>
             <p className="mt-1 text-xs text-zinc-400 leading-relaxed">{authError}</p>
           </div>
-          <a
-            href="https://www.setorgmail.com/login"
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-md hover:from-sky-400 hover:to-blue-500 transition-all"
-          >
-            Masuk sebagai Admin
-          </a>
+
+          {!showVaultInput ? (
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVaultInput(true);
+                  setVaultUnlockError(null);
+                }}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition-all active:scale-[0.99] cursor-pointer"
+              >
+                <Lock className="size-4" />
+                <span>Vault</span>
+              </button>
+              <a
+                href="https://www.setorgmail.com/login"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/5 hover:bg-white/10 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition-all"
+              >
+                Masuk sebagai Admin
+              </a>
+            </div>
+          ) : (
+            <form onSubmit={handleUnlockVault} className="space-y-3 pt-1 text-left">
+              <div className="relative">
+                <KeyRound className="size-4 text-indigo-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="password"
+                  value={vaultPassword}
+                  onChange={(e) => {
+                    setVaultPassword(e.target.value);
+                    if (vaultUnlockError) setVaultUnlockError(null);
+                  }}
+                  placeholder="Masukkan password vault..."
+                  autoComplete="off"
+                  autoFocus
+                  required
+                  className="w-full rounded-xl border border-white/15 bg-black/55 pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-indigo-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500/25"
+                />
+              </div>
+
+              {vaultUnlockError && (
+                <p className="text-xs font-semibold text-rose-400 text-center">
+                  {vaultUnlockError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVaultInput(false);
+                    setVaultPassword("");
+                    setVaultUnlockError(null);
+                  }}
+                  className="flex-1 rounded-xl border border-white/12 bg-white/5 hover:bg-white/10 py-2.5 text-xs font-semibold text-zinc-300 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!vaultPassword || isUnlockingVault}
+                  className="flex-[2] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 disabled:opacity-50 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md shadow-indigo-500/25 transition-all cursor-pointer"
+                >
+                  <Lock className="size-3.5" />
+                  <span>{isUnlockingVault ? "Memverifikasi..." : "Buka Vault"}</span>
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     );
@@ -459,6 +584,17 @@ export function TwoFaView() {
               <RefreshCw className={cn("size-3.5", isRefreshing && "animate-spin")} />
               <span>Segarkan</span>
             </button>
+
+            {authMode === "vault" && (
+              <button
+                type="button"
+                onClick={() => void handleLockVault()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/20 hover:text-rose-200 transition-all cursor-pointer"
+              >
+                <Lock className="size-3.5" />
+                <span>Kunci Vault</span>
+              </button>
+            )}
 
             <a
               href="https://www.setorgmail.com/admin"

@@ -87,6 +87,13 @@ export function CheckerView() {
   const [copiedIndex, setCopiedIndex] = React.useState<number | null>(null);
   const [activeFilter, setActiveFilter] = React.useState<"ALL" | GmailProbeStatus>("ALL");
   const [historyList, setHistoryList] = React.useState<CheckerHistoryEntry[]>([]);
+  const [isCheckerSubdomain, setIsCheckerSubdomain] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsCheckerSubdomain(window.location.hostname.toLowerCase() === "checker.setorgmail.com");
+    }
+  }, []);
 
   const abortControllerRef = React.useRef<AbortController | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
@@ -820,7 +827,7 @@ export function CheckerView() {
                     </Button>
                   </div>
 
-                  {summary.liveCount > 0 && isComplete && (
+                  {!isCheckerSubdomain && summary.liveCount > 0 && isComplete && (
                     <div className="pt-0.5">
                       <Link
                         href="/setor"

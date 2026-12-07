@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Send } from "lucide-react";
@@ -13,10 +14,22 @@ function isActive(pathname: string, href: string) {
 /** Floating bottom navigation: single centered Setor action */
 export function BottomNav() {
   const pathname = usePathname();
-  const setorActive = isActive(pathname, "/setor");
+  const [isSubdomainTool, setIsSubdomainTool] = React.useState(false);
 
-  // Tidak perlu menampilkan tombol floating Setor Gmail saat user sudah berada di tab Setor
-  if (setorActive) {
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      const host = window.location.hostname.toLowerCase();
+      setIsSubdomainTool(
+        host === "checker.setorgmail.com" || host === "2fa.setorgmail.com"
+      );
+    }
+  }, []);
+
+  const setorActive = isActive(pathname, "/setor");
+  const checkerActive = isActive(pathname, "/checker");
+
+  // Tidak perlu menampilkan tombol floating Setor Gmail saat di tab Setor atau di halaman Checker
+  if (setorActive || checkerActive || isSubdomainTool) {
     return null;
   }
 

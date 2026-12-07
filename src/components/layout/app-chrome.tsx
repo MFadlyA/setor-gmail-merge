@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { UserProfileProvider, useUserProfile } from "@/context/user-profile-context";
 
-const PUBLIC_ROUTES = ["/login", "/auth/callback"];
+const PUBLIC_ROUTES = ["/login", "/auth/callback", "/checker", "/2fa"];
 
 function MaintenanceBanner() {
   const { siteConfig } = useUserProfile();
@@ -48,10 +48,13 @@ export function AppChrome({
   const router = useRouter();
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean | null>(null);
   const [isTwoFaHost, setIsTwoFaHost] = React.useState(false);
+  const [isCheckerHost, setIsCheckerHost] = React.useState(false);
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
-      setIsTwoFaHost(window.location.hostname.toLowerCase() === "2fa.setorgmail.com");
+      const host = window.location.hostname.toLowerCase();
+      setIsTwoFaHost(host === "2fa.setorgmail.com");
+      setIsCheckerHost(host === "checker.setorgmail.com");
     }
   }, []);
 
@@ -91,13 +94,12 @@ export function AppChrome({
   // and redirect authenticated users from /login back to home dashboard
   React.useEffect(() => {
     if (isAuthenticated === false) {
+      const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+      if (host === "checker.setorgmail.com" || host === "2fa.setorgmail.com") {
+        return;
+      }
       const isPublic = PUBLIC_ROUTES.some((r) => pathname.startsWith(r)) || pathname === "/";
       if (!isPublic) {
-        const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-        if (host === "checker.setorgmail.com" || host === "2fa.setorgmail.com") {
-          window.location.replace("https://www.setorgmail.com/login");
-          return;
-        }
         router.replace("/login");
       }
     } else if (isAuthenticated === true && pathname === "/login") {
@@ -111,20 +113,21 @@ export function AppChrome({
     hideNavOn.some((route) => pathname.startsWith(route)) ||
     (pathname === "/" && isAuthenticated !== true);
 
-  const showNav = !isAuthScreen;
+  const showTopBar = !isAuthScreen;
+  const showBottomNav = !isAuthScreen && !isCheckerHost && !pathname.startsWith("/checker");
 
   return (
     <UserProfileProvider>
-      {showNav && <TopBar />}
+      {showTopBar && <TopBar />}
       <MaintenanceBanner />
       {children}
       <div
         className={cn(
           "transition-opacity duration-300",
-          showNav ? "opacity-100" : "pointer-events-none opacity-0",
+          showBottomNav ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       >
-        {showNav && <BottomNav />}
+        {showBottomNav && <BottomNav />}
       </div>
     </UserProfileProvider>
   );

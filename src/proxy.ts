@@ -11,6 +11,10 @@ import {
   refreshSupabaseSession,
   setSessionCookies,
 } from "@/lib/security/session-cookies";
+import {
+  VAULT_SESSION_COOKIE,
+  verifyVaultSessionToken,
+} from "@/lib/security/vault-auth";
 
 function getAdminEmails(): Set<string> {
   return new Set(getWhitelistedAdminEmails());
@@ -227,19 +231,25 @@ export async function proxy(req: NextRequest) {
   const isHttps = isSecureRequest(req.nextUrl.protocol);
   let refreshedSession: { accessToken: string; refreshToken: string; expiresIn?: number } | null = null;
 
-  // 1. Check if the route is an Admin UI, Admin 2FA Vault (2fa.setorgmail.com / /2fa), or Admin API route
-  const isTwoFaUiRoute =
-    (isTwoFaHost && !pathname.startsWith("/api/")) ||
-    pathname === "/2fa" ||
-    pathname.startsWith("/2fa/");
-  const isAdminUiRoute = pathname.startsWith("/admin") || isTwoFaUiRoute;
+  // 1. Check if the route is an Admin UI or Admin API route
+  // Note: /2fa (and 2fa.setorgmail.com root) renders an empty client lock-screen shell
+  // so an unauthenticated admin can unlock via the encrypted Vault password button;
+  // all actual 2FA data is served strictly by /api/admin/totp-accounts (requires Admin JWT or signed Vault session).
+  const isAdminUiRoute = pathname.startsWith("/admin");
   const isAdminApiRoute = pathname.startsWith("/api/admin");
+  const isTotpVaultApiRoute = pathname === "/api/admin/totp-accounts";
 
   if (isAdminUiRoute || isAdminApiRoute) {
+    // Allow signed host-only Vault session cookie exclusively for /api/admin/totp-accounts
+    const hasValidVaultSession = isTotpVaultApiRoute
+      ? await verifyVaultSessionToken(req.cookies.get(VAULT_SESSION_COOKIE)?.value)
+      : false;
+
     // Whitelist public admin routes (auth callback)
     const isPublicAdminRoute =
       pathname === "/admin/auth/callback" ||
-      pathname.startsWith("/admin/auth/callback");
+      pathname.startsWith("/admin/auth/callback") ||
+      hasValidVaultSession;
 
     if (!isPublicAdminRoute) {
       let token = extractToken(req);

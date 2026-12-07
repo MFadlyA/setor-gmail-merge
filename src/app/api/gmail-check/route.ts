@@ -257,10 +257,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const auth = await requireActiveUserAuth(req, {
-      missingMessage: "Akses ditolak: Sesi login diperlukan untuk menggunakan Live Checker.",
-    });
-    if (!auth.authorized) return auth.response;
+    // Optional auth: checker.setorgmail.com is public (no login required),
+    // while authenticated users also receive deposit duplicate enrichment.
+    let isAuthenticatedUser = false;
+    try {
+      const auth = await requireActiveUserAuth(req);
+      isAuthenticatedUser = auth.authorized;
+    } catch {
+      isAuthenticatedUser = false;
+    }
 
     // Enforce CMS feature flags (is_maintenance_mode & is_checker_active)
     try {
@@ -351,10 +356,11 @@ export async function POST(req: NextRequest) {
     let probedResults: GmailProbeItem[] = [];
     let usedEngine: "SMTP_PORT_25" | "HTTPS_PORT_443" | "SYNTAX_ONLY" = "SYNTAX_ONLY";
 
-    // Always check DB deposits table for previously deposited emails
-    const depositedSet = await lookupDepositedEmails(
-      validTargets.map((t) => t.normalizedEmail)
-    );
+    // Only check internal DB deposits/known-live tables for authenticated users
+    // so public visitors on checker.setorgmail.com cannot probe deposited emails.
+    const depositedSet = isAuthenticatedUser
+      ? await lookupDepositedEmails(validTargets.map((t) => t.normalizedEmail))
+      : new Set<string>();
 
     if (validTargets.length > 0) {
       try {
@@ -364,9 +370,9 @@ export async function POST(req: NextRequest) {
         usedEngine = "SMTP_PORT_25";
       } catch {
         // Automatic Fallback Mode: HTTPS Port 443 Probe (No VPS needed)
-        const knownLive = await lookupKnownLiveEmails(
-          validTargets.map((t) => t.normalizedEmail)
-        );
+        const knownLive = isAuthenticatedUser
+          ? await lookupKnownLiveEmails(validTargets.map((t) => t.normalizedEmail))
+          : new Set<string>();
         probedResults = await Promise.all(
           validTargets.map((target) =>
             checkSingleHttpsFallback(target.cleanEmail, target.index, knownLive)
