@@ -412,7 +412,7 @@ export function TotpGeneratorCard({
       {showVideoTutorial && (
         <div className="mt-3.5 rounded-2xl border border-white/10 bg-black/35 p-3 sm:p-3.5">
           <div className="max-w-2xl mx-auto">
-            <SeekableVideoPlayer src="/tutor-2fa.mp4" autoPlayOnMount />
+            <SeekableVideoPlayer src="/tutor-2fa.mp4" />
           </div>
         </div>
       )}

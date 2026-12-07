@@ -312,7 +312,7 @@ export function CinematicFooter({
   const videoBoxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isVideoMuted, setIsVideoMuted] = React.useState<boolean>(false);
-  const [isVideoPlaying, setIsVideoPlaying] = React.useState<boolean>(true);
+  const [isVideoPlaying, setIsVideoPlaying] = React.useState<boolean>(false);
   const [videoCurrentTime, setVideoCurrentTime] = React.useState<number>(0);
   const [videoDuration, setVideoDuration] = React.useState<number>(0);
   const [isVideoScrubbing, setIsVideoScrubbing] = React.useState<boolean>(false);
@@ -376,49 +376,6 @@ export function CinematicFooter({
     }, 3800);
     return () => window.clearInterval(timer);
   }, []);
-
-  // Auto-play video with sound; if browser blocks unmuted autoplay, fallback to muted autoplay
-  // and immediately unmute on the user's very first interaction anywhere on the page.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el || youtubeEmbedUrl) return;
-
-    let cancelled = false;
-    const unlockSound = () => {
-      if (!videoRef.current) return;
-      videoRef.current.muted = false;
-      videoRef.current.volume = 1;
-      videoRef.current.play().catch(() => {});
-      setIsVideoMuted(false);
-    };
-
-    const tryAutoplayWithSound = async () => {
-      try {
-        el.muted = false;
-        el.volume = 1;
-        await el.play();
-        if (!cancelled) setIsVideoMuted(false);
-      } catch {
-        try {
-          el.muted = true;
-          await el.play();
-          if (!cancelled) setIsVideoMuted(true);
-          window.addEventListener("pointerdown", unlockSound, { once: true });
-          window.addEventListener("keydown", unlockSound, { once: true });
-          window.addEventListener("touchstart", unlockSound, { once: true });
-        } catch {}
-      }
-    };
-
-    tryAutoplayWithSound();
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener("pointerdown", unlockSound);
-      window.removeEventListener("keydown", unlockSound);
-      window.removeEventListener("touchstart", unlockSound);
-    };
-  }, [videoUrl, youtubeEmbedUrl]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !wrapperRef.current) return;
@@ -644,7 +601,7 @@ export function CinematicFooter({
                 </div>
               </div>
 
-              {/* Center Main Card: Video Cara Kerja (1 border luar terang saja, autoplay + auto suara) */}
+              {/* Center Main Card: Video Cara Kerja (klik untuk memutar, tanpa autoplay) */}
               <div
                 ref={videoBoxRef}
                 className="floating-showcase-card rounded-3xl overflow-hidden relative z-10 bg-[#07080d]"
@@ -655,7 +612,7 @@ export function CinematicFooter({
                       src={youtubeEmbedUrl}
                       title="Video Cara Kerja Setor Gmail"
                       className="h-full w-full block"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
                     />
                   </div>
@@ -669,10 +626,9 @@ export function CinematicFooter({
                         ref={videoRef}
                         key={videoUrl}
                         src={videoUrl}
-                        autoPlay
                         loop
                         playsInline
-                        preload="auto"
+                        preload="metadata"
                         onLoadedMetadata={(e) => {
                           if (Number.isFinite(e.currentTarget.duration)) {
                             setVideoDuration(e.currentTarget.duration);
@@ -693,7 +649,14 @@ export function CinematicFooter({
                         onVolumeChange={(e) => setIsVideoMuted(e.currentTarget.muted)}
                         className="h-full w-full object-cover block"
                       />
-                      {isVideoMuted && (
+                      {!isVideoPlaying && (
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 transition-colors hover:bg-black/20">
+                          <span className="flex size-16 items-center justify-center rounded-full border border-sky-300/60 bg-gradient-to-br from-sky-400/95 via-sky-500/95 to-blue-600/95 text-white shadow-[0_0_32px_rgba(56,189,248,0.6)] backdrop-blur-md transition-transform hover:scale-105 active:scale-95">
+                            <Play className="size-7 fill-white translate-x-0.5" aria-hidden="true" />
+                          </span>
+                        </div>
+                      )}
+                      {isVideoPlaying && isVideoMuted && (
                         <button
                           type="button"
                           onClick={(e) => {

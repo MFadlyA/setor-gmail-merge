@@ -37,7 +37,7 @@ export async function GET() {
         config,
         updatedAt: data.updated_at || null,
       },
-      { headers: { "Cache-Control": "no-store, max-age=0" } }
+      { headers: { "Cache-Control": "public, s-maxage=30, max-age=15, stale-while-revalidate=60" } }
     );
   } catch {
     return NextResponse.json(

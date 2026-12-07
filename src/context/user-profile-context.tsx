@@ -150,8 +150,17 @@ export function UserProfileProvider({ children }: { children: React.ReactNode })
 
   // CMS Dynamic Site Configuration
   const [siteConfig, setSiteConfig] = React.useState<SiteConfig>(DEFAULT_SITE_CONFIG);
+  const lastSiteConfigFetchRef = React.useRef<number>(0);
 
-  const refreshSiteConfig = React.useCallback(async () => {
+  const isTwoFaSubdomain = () =>
+    typeof window !== "undefined" &&
+    window.location.hostname.toLowerCase() === "2fa.setorgmail.com";
+
+  const refreshSiteConfig = React.useCallback(async (force = false) => {
+    if (isTwoFaSubdomain()) return;
+    const now = Date.now();
+    if (!force && now - lastSiteConfigFetchRef.current < 30_000) return;
+    lastSiteConfigFetchRef.current = now;
     try {
       const config = await fetchSiteConfig();
       setSiteConfig(config);
@@ -290,6 +299,17 @@ export function UserProfileProvider({ children }: { children: React.ReactNode })
 
   // 2. Refresh All (Full Stale-While-Revalidate network revalidation)
   const refreshAll = React.useCallback(async () => {
+    if (isTwoFaSubdomain()) {
+      setIsLoading(false);
+      setIsProfileLoading(false);
+      setIsStatsLoading(false);
+      setIsWalletLoading(false);
+      setIsEWalletLoading(false);
+      setIsDepositsLoading(false);
+      setIsHistoryLoading(false);
+      setIsTicketsLoading(false);
+      return;
+    }
     try {
       refreshSiteConfig();
       const user = await getCurrentAuthUser();

@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "main": "custom-worker.mjs",
   "name": "setor-gmail-merge",
+  "workers_dev": false,
   "keep_vars": true,
   "triggers": {
     "crons": [
