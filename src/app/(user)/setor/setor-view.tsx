@@ -315,6 +315,8 @@ export function SetorView() {
 
   // Handle generating new batch with high-entropy guarantee (max 5 akun)
   const MAX_GENERATE_COUNT = 5;
+  const MAX_OLD_SETOR_COUNT = 10;
+  const maxSetorCount = depositMode === "fresh" ? MAX_GENERATE_COUNT : MAX_OLD_SETOR_COUNT;
 
   const handleGenerate = (count = customCountInput) => {
     const validCount = Math.max(1, Math.min(MAX_GENERATE_COUNT, count));
@@ -331,7 +333,7 @@ export function SetorView() {
     });
   };
 
-  // Handle Generate Lagi: appends selected count to existing batch (max 10)
+  // Handle Generate Lagi: appends selected count to existing batch (max 5)
   const handleGenerateMore = (count = customCountInput) => {
     const currentCount = generatedList.length;
     if (currentCount >= MAX_GENERATE_COUNT) {
@@ -458,7 +460,7 @@ export function SetorView() {
         return {
           validCount: valid,
           totalLines: filledRows.length,
-          isExceededMax: oldEmailRows.length > 10,
+          isExceededMax: oldEmailRows.length > MAX_OLD_SETOR_COUNT,
           notGeneratedCount: 0,
         };
       }
@@ -496,12 +498,12 @@ export function SetorView() {
       return {
         validCount: valid,
         totalLines: cleanLines.length,
-        isExceededMax: cleanLines.length > 10,
+        isExceededMax: cleanLines.length > MAX_GENERATE_COUNT,
         notGeneratedCount: notGen,
       };
     }, [emails, oldEmailRows, generatedPool, depositMode]);
 
-  // Block Enter when already at 10 lines
+  // Block Enter when already at MAX_GENERATE_COUNT lines (mode Fresh)
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter") {
       const target = e.currentTarget;
@@ -509,26 +511,26 @@ export function SetorView() {
         target.selectionStart !== target.selectionEnd &&
         emails.slice(target.selectionStart, target.selectionEnd).includes("\n");
       const currentLineCount = emails.split("\n").length;
-      if (!hasMultiLineSelection && currentLineCount >= 10) {
+      if (!hasMultiLineSelection && currentLineCount >= MAX_GENERATE_COUNT) {
         e.preventDefault();
-        toast.warning("Maksimal 10 Gmail per setoran", {
-          id: "max-10-gmail",
-          description: "Tidak bisa menekan Enter lagi karena sudah mencapai batas 10 baris.",
+        toast.warning(`Maksimal ${MAX_GENERATE_COUNT} Gmail per setoran`, {
+          id: "max-fresh-gmail",
+          description: `Tidak bisa menekan Enter lagi karena sudah mencapai batas ${MAX_GENERATE_COUNT} baris.`,
         });
       }
     }
   };
 
-  // Hard cap textarea at 10 lines (including paste)
+  // Hard cap textarea at MAX_GENERATE_COUNT lines (including paste)
   const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const normalized = e.target.value.replace(/\r\n/g, "\n");
     const lines = normalized.split("\n");
 
-    if (lines.length > 10) {
-      setEmails(lines.slice(0, 10).join("\n"));
-      toast.warning("Maksimal 10 Gmail per setoran", {
-        id: "max-10-gmail",
-        description: "Jumlah baris otomatis dibatasi maksimal 10 Gmail.",
+    if (lines.length > MAX_GENERATE_COUNT) {
+      setEmails(lines.slice(0, MAX_GENERATE_COUNT).join("\n"));
+      toast.warning(`Maksimal ${MAX_GENERATE_COUNT} Gmail per setoran`, {
+        id: "max-fresh-gmail",
+        description: `Jumlah baris otomatis dibatasi maksimal ${MAX_GENERATE_COUNT} Gmail.`,
       });
     } else {
       setEmails(normalized);
@@ -573,9 +575,9 @@ export function SetorView() {
       return;
     }
 
-    if (entries.length > 10) {
-      toast.error("Maksimal 10 Gmail per pengecekan!", {
-        description: `Saat ini terdapat ${entries.length} Gmail. Maksimal 10 Gmail.`,
+    if (entries.length > maxSetorCount) {
+      toast.error(`Maksimal ${maxSetorCount} Gmail per pengecekan!`, {
+        description: `Saat ini terdapat ${entries.length} Gmail. Maksimal ${maxSetorCount} Gmail.`,
       });
       return;
     }
@@ -869,8 +871,8 @@ export function SetorView() {
       return;
     }
     if (isExceededMax) {
-      toast.error("Maksimal 10 Gmail!", {
-        description: `Saat ini terdapat ${totalLines} Gmail. Harap kurangi hingga maksimal 10 Gmail.`,
+      toast.error(`Maksimal ${maxSetorCount} Gmail!`, {
+        description: `Saat ini terdapat ${totalLines} Gmail. Harap kurangi hingga maksimal ${maxSetorCount} Gmail.`,
       });
       return;
     }
@@ -1534,7 +1536,7 @@ export function SetorView() {
                             <span>Salin Gmail Belum Disetor</span>
                           </button>
 
-                          {/* Tombol Generate Lagi: hilang jika sudah mencapai maksimal 10 */}
+                          {/* Tombol Generate Lagi: hilang jika sudah mencapai maksimal 5 */}
                           {generatedList.length < MAX_GENERATE_COUNT && (
                             <button
                               type="button"
@@ -1557,7 +1559,7 @@ export function SetorView() {
           </div>
         </Reveal>
 
-        {/* 2. Form Kolom Setoran (Winter 2FA kini di 2fa.setorgmail.com) */}
+        {/* 2. Form Kolom Setoran */}
         <Reveal delay={60} className="relative z-30">
           <form id="step-submit-setor" onSubmit={handleSubmit} className="scroll-mt-20 rounded-3xl border border-white/10 bg-[#121217]/85 backdrop-blur-xl p-4 sm:p-5 shadow-2xl overflow-visible">
             {/* Header Kolom Checker & Setoran */}
@@ -1576,7 +1578,7 @@ export function SetorView() {
                         : "bg-sky-500/10 border-sky-500/30 text-sky-200"
                     )}
                   >
-                    {totalLines} Gmail{isExceededMax ? " (Maks. 10)" : ""}
+                    {totalLines} Gmail{isExceededMax ? ` (Maks. ${maxSetorCount})` : ""}
                   </span>
                 )}
               </div>
@@ -1728,7 +1730,7 @@ export function SetorView() {
                 value={emails}
                 onChange={handleTextareaChange}
                 onKeyDown={handleTextareaKeyDown}
-                placeholder="Tempel alamat @gmail.com di sini (1 baris 1 email, maks. 10)..."
+                placeholder={`Tempel alamat @gmail.com di sini (1 baris 1 email, maks. ${MAX_GENERATE_COUNT})...`}
                 spellCheck={false}
                 autoCapitalize="none"
                 autoCorrect="off"

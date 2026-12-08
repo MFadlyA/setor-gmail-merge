@@ -16,9 +16,9 @@ import {
   verifyVaultSessionToken,
 } from "@/lib/security/vault-auth";
 import {
+  deleteVaultEntry,
   readVaultEntries,
-  writeVaultEntries,
-  type StoredVaultEntry,
+  upsertVaultEntry,
 } from "@/lib/security/totp-vault-store";
 
 export const dynamic = "force-dynamic";
@@ -295,21 +295,15 @@ export async function POST(req: NextRequest) {
     }
 
     const encrypted = encryptCredential(rawSecret);
-    const existing = await readVaultEntries();
     const nowIso = new Date().toISOString();
 
-    const next: StoredVaultEntry[] = [
-      {
-        email,
-        secret_enc: encrypted,
-        added_by: auth.actorEmail || auth.actorId || "admin",
-        source: "admin_manual",
-        updated_at: nowIso,
-      },
-      ...existing.filter((e) => e.email.toLowerCase() !== email),
-    ];
-
-    await writeVaultEntries(next);
+    await upsertVaultEntry({
+      email,
+      secret_enc: encrypted,
+      added_by: auth.actorEmail || auth.actorId || "admin",
+      source: "admin_manual",
+      updated_at: nowIso,
+    });
 
     return NextResponse.json(
       {
@@ -354,9 +348,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const existing = await readVaultEntries();
-    const next = existing.filter((e) => e.email.toLowerCase() !== email);
-    await writeVaultEntries(next);
+    await deleteVaultEntry(email);
 
     return NextResponse.json(
       { success: true },

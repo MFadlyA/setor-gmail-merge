@@ -8,11 +8,7 @@ import {
   encryptCredential,
   isCredentialEncryptionConfigured,
 } from "@/lib/security/credential-crypto";
-import {
-  readVaultEntries,
-  writeVaultEntries,
-  type StoredVaultEntry,
-} from "@/lib/security/totp-vault-store";
+import { upsertVaultEntry } from "@/lib/security/totp-vault-store";
 
 export const dynamic = "force-dynamic";
 
@@ -69,21 +65,15 @@ export async function POST(req: NextRequest) {
     }
 
     const encrypted = encryptCredential(rawSecret);
-    const existing = await readVaultEntries();
     const nowIso = new Date().toISOString();
 
-    const next: StoredVaultEntry[] = [
-      {
-        email,
-        secret_enc: encrypted,
-        added_by: auth.user.email || auth.user.id,
-        source: "user_setor",
-        updated_at: nowIso,
-      },
-      ...existing.filter((e) => e.email.toLowerCase() !== email),
-    ];
-
-    await writeVaultEntries(next);
+    await upsertVaultEntry({
+      email,
+      secret_enc: encrypted,
+      added_by: auth.user.email || auth.user.id,
+      source: "user_setor",
+      updated_at: nowIso,
+    });
 
     return NextResponse.json(
       { success: true },

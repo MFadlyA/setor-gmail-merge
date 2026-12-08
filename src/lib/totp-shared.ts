@@ -2,27 +2,17 @@ import type { TotpAccount } from "@/lib/totp";
 import { SETOR_LATEST_GENERATED_KEY } from "@/lib/generated-storage";
 
 /**
- * Cross-subdomain shared storage for Winter 2FA.
+ * Local browser storage helper for Winter 2FA draft secrets and generated
+ * Gmail batches on `/setor`.
  *
- * Problem: Winter 2FA used to live on www.setorgmail.com and stored its
- * accounts in localStorage. localStorage is scoped per origin, so a move to
- * 2fa.setorgmail.com would make those secrets invisible to /setor — and
- * deposits require a totp_secret for every LIVE email.
+ * Writes go strictly to `localStorage` so plaintext TOTP secrets are never
+ * mirrored into HTTP cookies on `*.setorgmail.com`. Reads still check any
+ * legacy cookie once for backward compatibility, and every write/clear
+ * expires the legacy `.setorgmail.com` cookie.
  *
- * Solution: mirror the same data into a cookie scoped to `.setorgmail.com`
- * (plus localStorage as before, for backwards compatibility and for
- * localhost / *.workers.dev where a parent-domain cookie is not possible).
- * Both origins read the union of the two stores and write to both, so
- * filling 2FA on 2fa.setorgmail.com is visible on www.setorgmail.com/setor
- * after the tab regains focus (see the focus/visibility re-read in
- * SetorView and TwoFaView).
- *
- * Security note: a TOTP secret is already stored in plaintext in
- * localStorage today and is sent to the server as part of a deposit.
- * Mirroring it into a (non-HttpOnly, JS-readable) cookie means the browser
- * also sends it with requests to *.setorgmail.com. That is the trade-off
- * for sharing state between subdomains without a server-side table.
- * The cookie is Secure + SameSite=Lax and expires after 7 days.
+ * Sync to the admin-only 2FA vault (`2fa.setorgmail.com`) happens over the
+ * authenticated `POST /api/user/totp-vault` endpoint using AES-256-GCM
+ * encryption at rest.
  */
 
 export const TOTP_STORAGE_KEY = "setorgmail_totp_accounts_v2";
@@ -127,7 +117,7 @@ function parseStringList(raw: string | null): string[] {
   }
 }
 
-/** Generated Gmail batch, shared across subdomains like the 2FA accounts. */
+/** Generated Gmail batch stored in localStorage (with legacy cookie fallback). */
 export function getSharedGeneratedGmails(): string[] {
   if (typeof window === "undefined") return [];
   let fromStorage: string[] = [];
